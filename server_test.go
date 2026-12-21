@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -500,6 +501,24 @@ func TestCleanName(t *testing.T) {
 	long := cleanName(strings.Repeat("ü", 300) + ".pdf")
 	if len(long) > maxNameBytes || !strings.HasSuffix(long, "ü.pdf") {
 		t.Errorf("long name: %q", long)
+	}
+}
+
+func TestAssetsHaveVersionedAddresses(t *testing.T) {
+	a, c := newTestApp(t)
+	_, page, _ := c.do("GET", "/admin", nil)
+	links := regexp.MustCompile(`(?:src|href)="(/static/[^"]+)"`).FindAllStringSubmatch(string(page), -1)
+	if len(links) != 4 {
+		t.Fatalf("%d assets on the login page: %s", len(links), page)
+	}
+	for _, link := range links {
+		status, _, h := c.do("GET", link[1], nil)
+		if status != 200 || !strings.Contains(link[1], a.assetVersion) || !strings.Contains(h.Get("Cache-Control"), "immutable") {
+			t.Errorf("%s: %d %q", link[1], status, h.Get("Cache-Control"))
+		}
+		if status, _, _ := c.do("GET", strings.Replace(link[1], a.assetVersion, "alt", 1), nil); status != 404 {
+			t.Errorf("%s in another version: %d, want 404", link[1], status)
+		}
 	}
 }
 

@@ -3,9 +3,12 @@ package main
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"embed"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"html/template"
 	"io/fs"
 	"log"
@@ -35,6 +38,8 @@ type app struct {
 	sessions  *sessions
 	unlockKey []byte
 
+	assetVersion string
+
 	loginLimit *limiter
 	loginTotal *limiter
 	shareLimit *limiter
@@ -49,7 +54,12 @@ type app struct {
 }
 
 func newApp(cfg config, st *store) (*app, error) {
-	tpl, err := template.New("").Funcs(template.FuncMap{"size": formatSize, "date": formatDate}).ParseFS(webFS, "web/templates/*.html")
+	version, err := assetVersion()
+	if err != nil {
+		return nil, err
+	}
+	asset := func(name string) string { return "/static/" + version + "/" + name }
+	tpl, err := template.New("").Funcs(template.FuncMap{"asset": asset, "size": formatSize, "date": formatDate}).ParseFS(webFS, "web/templates/*.html")
 	if err != nil {
 		return nil, err
 	}
@@ -67,7 +77,7 @@ func newApp(cfg config, st *store) (*app, error) {
 		}
 	}
 	return &app{
-		cfg: cfg, store: st, templates: tpl, unlockKey: key,
+		cfg: cfg, store: st, templates: tpl, assetVersion: version, unlockKey: key,
 		sessions:   &sessions{m: map[[32]byte]time.Time{}},
 		loginLimit: newLimiter(10, 5*time.Minute),
 		loginTotal: newLimiter(200, 5*time.Minute),
@@ -75,6 +85,26 @@ func newApp(cfg config, st *store) (*app, error) {
 		uploads:    map[string]*upload{},
 		downloads:  map[string]int64{},
 	}, nil
+}
+
+// assetVersion identifies the content of all styles and scripts. It is part of
+// their address, so a new version of a page never meets an old style sheet that
+// a browser or a proxy has kept, even if the proxy ignores Cache-Control.
+func assetVersion() (string, error) {
+	files, err := fs.Glob(webFS, "web/static/*")
+	if err != nil {
+		return "", err
+	}
+	h := sha256.New()
+	for _, name := range files {
+		b, err := webFS.ReadFile(name)
+		if err != nil {
+			return "", err
+		}
+		fmt.Fprintf(h, "%s %d\n", name, len(b))
+		h.Write(b)
+	}
+	return hex.EncodeToString(h.Sum(nil))[:16], nil
 }
 
 func (a *app) cleanupLoop(ctx context.Context) {
@@ -100,10 +130,15 @@ func (a *app) handler() http.Handler {
 	if err != nil {
 		panic(err)
 	}
-	assets := http.StripPrefix("/static/", http.FileServerFS(static))
-	mux.HandleFunc("GET /static/{name}", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Cache-Control", "no-cache")
-		assets.ServeHTTP(w, r)
+	mux.HandleFunc("GET /static/{version}/{name}", func(w http.ResponseWriter, r *http.Request) {
+		if r.PathValue("version") != a.assetVersion {
+			// Answering with the current file would let a proxy keep it under
+			// the address of another version.
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		http.ServeFileFS(w, r, static, r.PathValue("name"))
 	})
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok")) })
 	mux.HandleFunc("GET /{$}", a.handleHome)
