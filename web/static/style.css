@@ -179,7 +179,8 @@ dialog h2 + .lead { margin-top: -.75rem; }
   .rows .main { flex-basis: 60%; }
   .rows > li > .buttons { width: 100%; margin-left: -.75rem; justify-content: flex-start; }
   .selection #selection-clear { display: none; }
-  .selection { padding-left: 1rem; gap: .25rem; }
+  .selection { flex-wrap: wrap; padding-left: 1rem; gap: .25rem; }
+  .selection span { flex: 1; }
   .selection .quiet { padding: 0 .5rem; }
   .selection .primary { padding: 0 .875rem; }
   .folder > .rows, .folder > .buttons { margin-left: 0; }
