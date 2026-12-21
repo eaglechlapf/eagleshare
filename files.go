@@ -152,6 +152,10 @@ func (a *app) handleUploadCreate(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "Ungültige Dateigröße.")
 		return
 	}
+	if limit := a.cfg.MaxFileSize; limit > 0 && in.Size > limit {
+		writeError(w, http.StatusRequestEntityTooLarge, "Die Datei ist zu groß. Erlaubt sind höchstens "+formatSize(limit)+" pro Datei.")
+		return
+	}
 	id := randomID()
 	u := &upload{name: cleanName(in.Name), size: in.Size, path: filepath.Join(a.cfg.UploadDir, partsDir, id), used: time.Now()}
 	a.uploadsMu.Lock()

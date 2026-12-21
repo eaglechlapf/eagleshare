@@ -522,6 +522,27 @@ func TestAssetsHaveVersionedAddresses(t *testing.T) {
 	}
 }
 
+func TestMaxFileSize(t *testing.T) {
+	for in, want := range map[string]int64{"": 0, "0": 0, "500MB": 500e6, " 2 gb ": 2e9, "1,5GB": 15e8, "1.5G": 15e8, "2TB": 2e12} {
+		if got, err := parseSize(in); err != nil || got != want {
+			t.Errorf("parseSize(%q) = %d, %v, want %d", in, got, err, want)
+		}
+	}
+	for _, in := range []string{"500", "-1GB", "viel", "2GBB", "1.2.3GB"} {
+		if _, err := parseSize(in); err == nil {
+			t.Errorf("parseSize(%q) was accepted", in)
+		}
+	}
+	a, c := newTestApp(t)
+	c.login()
+	a.cfg.MaxFileSize = 5
+	c.upload("passt.txt", "12345")
+	c.api(413, "POST", "/api/uploads", map[string]any{"name": "a", "size": 6}, nil)
+	var up struct{ ID string }
+	c.api(201, "POST", "/api/uploads", map[string]any{"name": "gelogen", "size": 1}, &up)
+	c.api(413, "PUT", "/api/uploads/"+up.ID+"?offset=0", "123456", nil)
+}
+
 func TestFileIcons(t *testing.T) {
 	for name, want := range map[string]string{"a.PDF": "pdf", "foto.jpeg": "image", "backup.tar.gz": "archive", "ohne": "", "x.unbekannt": ""} {
 		if got := (fileView{Name: name}).Icon(); got != want {

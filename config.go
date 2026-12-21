@@ -3,8 +3,10 @@ package main
 import (
 	"errors"
 	"fmt"
+	"math"
 	"net/url"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -19,6 +21,7 @@ type config struct {
 	AdminPassword string
 	BaseURL       string // public address for links; empty means "as opened in the browser"
 	TrustProxy    bool
+	MaxFileSize   int64 // in bytes, 0 means no limit
 }
 
 func loadConfig() (config, error) {
@@ -52,7 +55,34 @@ func loadConfig() (config, error) {
 		}
 		cfg.TrustProxy = v
 	}
+	size, err := parseSize(os.Getenv("MAX_FILE_SIZE"))
+	if err != nil {
+		return cfg, fmt.Errorf("MAX_FILE_SIZE: %w", err)
+	}
+	cfg.MaxFileSize = size
 	return cfg, nil
+}
+
+var sizePattern = regexp.MustCompile(`^(\d{1,6}(?:[.,]\d{1,3})?)\s*([KMGT])B?$`)
+
+// parseSize reads sizes like "500 MB" or "2GB", in the same decimal units the
+// pages show. Empty and 0 mean no limit. A bare number is refused, because
+// nobody could tell whether it means bytes or megabytes.
+func parseSize(raw string) (int64, error) {
+	raw = strings.ToUpper(strings.TrimSpace(raw))
+	if raw == "" || raw == "0" {
+		return 0, nil
+	}
+	m := sizePattern.FindStringSubmatch(raw)
+	if m == nil {
+		return 0, fmt.Errorf("%q ist keine gültige Größe, richtig ist zum Beispiel 500MB oder 2GB", raw)
+	}
+	n, err := strconv.ParseFloat(strings.Replace(m[1], ",", ".", 1), 64)
+	if err != nil {
+		return 0, err
+	}
+	unit := map[string]float64{"K": 1e3, "M": 1e6, "G": 1e9, "T": 1e12}[m[2]]
+	return int64(math.Round(n * unit)), nil
 }
 
 func envOr(key, fallback string) string {

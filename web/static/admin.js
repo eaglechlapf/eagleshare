@@ -2,7 +2,7 @@ const $ = (id) => document.getElementById(id);
 const CHUNK = 8 * 1024 * 1024; // passes the request limits of common proxies
 const HEADERS = { 'X-EagleShare': '1' };
 
-let data = { files: [], shares: [], folders: [], baseUrl: '' };
+let data = { files: [], shares: [], folders: [], baseUrl: '', maxFileSize: 0 };
 const selected = new Set();
 const openFolders = new Set();
 
@@ -108,6 +108,8 @@ function render() {
   const known = new Set(data.files.filter((f) => !f.missing).map((f) => f.id));
   for (const id of selected) if (!known.has(id)) selected.delete(id);
 
+  $('limit').hidden = !data.maxFileSize;
+  $('limit').textContent = `Höchstens ${formatSize(data.maxFileSize)} pro Datei`;
   renderFiles();
   $('shares').replaceChildren(...data.shares.map(shareRow));
   $('shares-empty').hidden = data.shares.length > 0;

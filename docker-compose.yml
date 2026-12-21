@@ -55,6 +55,7 @@ services:
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:?Bitte ADMIN_PASSWORD in der .env setzen}
       BASE_URL: ${BASE_URL:-}
       GOMEMLIMIT: 400MiB
+      MAX_FILE_SIZE: ${MAX_FILE_SIZE:-}
       TRUST_PROXY: ${TRUST_PROXY:-false}
       TZ: ${TZ:-Europe/Berlin}
     volumes: *volumes

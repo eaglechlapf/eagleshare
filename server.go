@@ -301,7 +301,7 @@ func (a *app) handleState(w http.ResponseWriter, r *http.Request) {
 	}
 	newestFirst(files)
 	sort.SliceStable(shares, func(i, j int) bool { return shares[i].CreatedAt.After(shares[j].CreatedAt) })
-	writeJSON(w, http.StatusOK, map[string]any{"files": files, "shares": shares, "folders": append([]folder{}, s.Folders...), "baseUrl": a.cfg.BaseURL})
+	writeJSON(w, http.StatusOK, map[string]any{"files": files, "shares": shares, "folders": append([]folder{}, s.Folders...), "baseUrl": a.cfg.BaseURL, "maxFileSize": a.cfg.MaxFileSize})
 }
 
 func (a *app) render(w http.ResponseWriter, status int, name string, data any) {

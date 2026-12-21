@@ -65,6 +65,7 @@ Für ein Update öffnest du den Stack und wählst **Pull and redeploy**. Deine D
 | `PORT` | `28200` | Port auf dem Host. |
 | `BIND_ADDRESS` | `0.0.0.0` | Adresse, an der der Port offen ist. `127.0.0.1` heißt: nur auf diesem Rechner. |
 | `BASE_URL` | leer | Öffentliche Adresse für die Links, z. B. `https://dateien.example.com`. |
+| `MAX_FILE_SIZE` | leer | Größte erlaubte Datei, z. B. `500MB` oder `2GB`. Leer heißt: keine Grenze außer dem freien Speicherplatz. |
 | `NETWORK` | `eagleshare` | Name des Docker-Netzwerks. |
 | `NETWORK_EXTERNAL` | `false` | `true`, wenn es das Netzwerk schon gibt, etwa das deines Reverse Proxys. |
 | `TRUST_PROXY` | `false` | `true`, wenn EagleShare nur über einen Reverse Proxy erreichbar ist. |
