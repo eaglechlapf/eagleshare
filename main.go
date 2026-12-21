@@ -65,7 +65,7 @@ func serve() error {
 		// Uploads and downloads extend these two for as long as data flows.
 		ReadTimeout:    time.Minute,
 		WriteTimeout:   time.Minute,
-		IdleTimeout:    2 * time.Minute,
+		IdleTimeout:    30 * time.Second,
 		MaxHeaderBytes: 32 << 10,
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -86,7 +86,7 @@ func serve() error {
 		}
 	}()
 	log.Printf("EagleShare läuft auf %s, Dateien liegen in %s", cfg.Listen, cfg.UploadDir)
-	if err := srv.Serve(limitListener(listener, maxConnections)); !errors.Is(err, http.ErrServerClosed) {
+	if err := srv.Serve(limitListener(listener, maxConnections, maxPerClient)); !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
 	<-stopped // running downloads get a moment to finish

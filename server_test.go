@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -151,6 +152,53 @@ func TestKnownBrowserIsNotLockedOut(t *testing.T) {
 		c.api(401, "POST", "/api/login", map[string]string{"password": "wrong"}, nil)
 	}
 	c.api(429, "POST", "/api/login", map[string]string{"password": testPassword}, nil)
+}
+
+func TestGuessingFromManyAddressesIsLimited(t *testing.T) {
+	a, _ := newTestApp(t)
+	a.cfg.TrustProxy = true
+	allowed := 0
+	for i := range 1000 {
+		r := httptest.NewRequest("POST", "/api/login", nil)
+		r.Header.Set("X-Forwarded-For", fmt.Sprintf("198.51.%d.%d", i/250, i%250))
+		if _, ok := a.allowLogin(r); ok {
+			allowed++
+		}
+	}
+	if allowed != 200 {
+		t.Errorf("%d attempts allowed, want 200", allowed)
+	}
+}
+
+func TestConnectionLimits(t *testing.T) {
+	for remote, want := range map[string]string{
+		"172.18.0.1:5": "", "127.0.0.1:5": "", "[fe80::1%eth0]:5": "", "[::ffff:10.0.0.1]:5": "",
+		"198.51.100.7:5": "198.51.100.7", "[2001:db8:1:2::9]:5": "2001:db8:1:2::/64",
+	} {
+		if got := connectionKey(remote); got != want {
+			t.Errorf("%s: %q, want %q", remote, got, want)
+		}
+	}
+	l := limitListener(nil, 10, 2)
+	for range 2 {
+		l.slots <- struct{}{}
+		if !l.enter("a") {
+			t.Fatal("refused too early")
+		}
+	}
+	if l.enter("a") || !l.enter("b") || !l.enter("") {
+		t.Error("the limit must apply to one client only")
+	}
+	l.leave("a")
+	if !l.enter("a") {
+		t.Error("a closed connection still counts")
+	}
+}
+
+func TestFilesAreOnlyReadThroughSlots(t *testing.T) {
+	if _, ok := any(&slowFile{}).(io.WriterTo); ok {
+		t.Error("io.Copy would bypass diskSlots")
+	}
 }
 
 func TestFullLimiterStillAdmitsNewCallers(t *testing.T) {

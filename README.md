@@ -63,6 +63,8 @@ BIND_ADDRESS=127.0.0.1
 TRUST_PROXY=true
 ```
 
+`TRUST_PROXY=true` darf nur zusammen mit `BIND_ADDRESS=127.0.0.1` stehen. Ist der Port auch direkt erreichbar, können Angreifer ihre Adresse fälschen und die Passwort-Sperre umgehen. Öffne die Verwaltung dann über die https-Adresse, denn über http merkt sich der Browser die Anmeldung nicht.
+
 Läuft der Proxy selbst in Docker, trägst du sein Netzwerk bei `NETWORK` ein und setzt `NETWORK_EXTERNAL=true`. Das Ziel ist dann `http://eagleshare:28200`, sonst `http://127.0.0.1:28200`.
 
 Beispiel für [Caddy](https://caddyserver.com), das sich selbst um das Zertifikat kümmert:
@@ -89,6 +91,8 @@ location / {
 - Der Container läuft ohne root, ohne Linux-Capabilities und mit schreibgeschütztem Dateisystem. Das Image enthält nur das Programm, keine Shell und keine weiteren Pakete.
 - Vor dem Start läuft kurz der Dienst `init`. Er darf nur Besitzer ändern, hat kein Netzwerk und übergibt neu angelegte Ordner an den Benutzer ohne Rechte.
 - Nach 10 falschen Passwörtern ist für 5 Minuten Schluss. Ein Browser, der schon einmal angemeldet war, wird von fremden Fehlversuchen nicht ausgesperrt.
+- Unter Docker Desktop (Windows, macOS) und hinter einem Proxy ohne `TRUST_PROXY` sieht EagleShare meist alle Besucher unter derselben Adresse. Dann gilt die Sperre für alle gemeinsam: Fremde Fehlversuche können einen neuen Browser oder die Empfänger eines Links mit Passwort für 5 Minuten aussperren.
+- Von einer öffentlichen Adresse sind höchstens 100 Verbindungen gleichzeitig möglich. Hinter einem Proxy muss dieser die Verbindungen pro Besucher begrenzen.
 - Link-Passwörter werden nur als Hash gespeichert (PBKDF2). Links enthalten 128 Bit Zufall und sind nicht zu erraten.
 - Das Admin-Passwort steht im Klartext in der `.env`. Schütze die Datei entsprechend. Alternativ liest EagleShare es aus der Datei, die `ADMIN_PASSWORD_FILE` nennt.
 

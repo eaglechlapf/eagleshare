@@ -95,12 +95,17 @@ func (a *app) diskPath(f file) string {
 // occupies a thread, and on a slow disk or network drive they would add up.
 var diskSlots = make(chan struct{}, 32)
 
-type slowFile struct{ *os.File }
+// slowFile does not embed the file: io.Copy would find its WriteTo method and
+// read past the slots.
+type slowFile struct{ f *os.File }
+
+func (f slowFile) Close() error                                 { return f.f.Close() }
+func (f slowFile) Seek(offset int64, whence int) (int64, error) { return f.f.Seek(offset, whence) }
 
 func (f slowFile) Read(p []byte) (int, error) {
 	diskSlots <- struct{}{}
 	defer func() { <-diskSlots }()
-	return f.File.Read(p)
+	return f.f.Read(p)
 }
 
 func lstat(path string) (os.FileInfo, error) {
@@ -123,7 +128,10 @@ func (a *app) openFile(f file) (*slowFile, os.FileInfo, error) {
 	diskSlots <- struct{}{}
 	defer func() { <-diskSlots }()
 	h, err := os.Open(path)
-	return &slowFile{h}, info, err
+	if err != nil {
+		return nil, nil, err
+	}
+	return &slowFile{h}, info, nil
 }
 
 func (a *app) handleUploadCreate(w http.ResponseWriter, r *http.Request) {

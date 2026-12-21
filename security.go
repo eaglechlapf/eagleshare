@@ -29,6 +29,7 @@ const (
 	maxSessions      = 100
 	maxHashWaiting   = 20
 	maxConnections   = 1000
+	maxPerClient     = 100
 	maxLimiterKeys   = 10_000
 )
 
@@ -197,8 +198,7 @@ func (l *limiter) clear(key string) {
 	delete(l.m, key)
 }
 
-// clientKey identifies the caller for rate limiting. IPv6 callers usually own
-// a whole /64, so they count as one.
+// clientKey identifies the caller for rate limiting.
 func (a *app) clientKey(r *http.Request) string {
 	ip, _ := parseIP(r.RemoteAddr)
 	if values := r.Header.Values("X-Forwarded-For"); len(values) > 0 {
@@ -211,11 +211,17 @@ func (a *app) clientKey(r *http.Request) string {
 			}
 		} else {
 			a.proxyHint.Do(func() {
-				log.Print("HINWEIS: Anfragen kommen über einen Reverse Proxy, aber TRUST_PROXY ist nicht true. " +
-					"Alle Besucher zählen deshalb bei der Passwort-Sperre als einer.")
+				log.Print("HINWEIS: Eine Anfrage enthielt X-Forwarded-For, das ohne TRUST_PROXY ignoriert wird. " +
+					"Setze TRUST_PROXY=true nur, wenn EagleShare ausschließlich über einen Reverse Proxy erreichbar ist.")
 			})
 		}
 	}
+	return addressKey(ip)
+}
+
+// addressKey treats an IPv6 /64 as one caller, because that is what a single
+// connection usually gets.
+func addressKey(ip netip.Addr) string {
 	ip = ip.Unmap().WithZone("")
 	if ip.Is6() {
 		p, _ := ip.Prefix(64)
@@ -233,17 +239,20 @@ func parseIP(s string) (netip.Addr, bool) {
 	return ip, err == nil
 }
 
-// loginKey is the rate limit key for the admin login. A browser that signed in
-// before has its own key, so strangers cannot lock the admin out even if all
+// allowLogin counts an attempt to sign in. A browser that signed in before has
+// its own count, so strangers cannot lock the admin out even if all
 // visitors seem to share one address, as they do with Docker on Windows.
-func (a *app) loginKey(r *http.Request) string {
+func (a *app) allowLogin(r *http.Request) (key string, ok bool) {
 	if c, err := r.Cookie(deviceCookie); err == nil {
 		id, _, _ := strings.Cut(c.Value, ".")
 		if id != "" && hmac.Equal([]byte(c.Value), []byte(a.deviceToken(id))) {
-			return "device " + id
+			key = "device " + id
+			return key, a.loginLimit.allow(key)
 		}
 	}
-	return a.clientKey(r)
+	// The total stops guessing that is spread over many addresses.
+	key = a.clientKey(r)
+	return key, a.loginLimit.allow(key) && a.loginTotal.allow("")
 }
 
 func (a *app) deviceToken(id string) string {
@@ -253,24 +262,68 @@ func (a *app) deviceToken(id string) string {
 }
 
 // limitListener accepts at most max connections at a time. The rest wait in
-// the backlog of the operating system, where they cost us nothing.
-func limitListener(l net.Listener, max int) net.Listener {
-	return &limitedListener{Listener: l, slots: make(chan struct{}, max)}
+// the backlog of the operating system, where they cost us nothing. A single
+// public address gets at most perClient of them. Private addresses are exempt,
+// because a proxy or Docker itself may stand there for all visitors.
+func limitListener(l net.Listener, max, perClient int) *limitedListener {
+	return &limitedListener{Listener: l, slots: make(chan struct{}, max), perClient: perClient, clients: map[string]int{}}
 }
 
 type limitedListener struct {
 	net.Listener
-	slots chan struct{}
+	slots     chan struct{}
+	perClient int
+	mu        sync.Mutex
+	clients   map[string]int
 }
 
 func (l *limitedListener) Accept() (net.Conn, error) {
 	l.slots <- struct{}{}
-	c, err := l.Listener.Accept()
-	if err != nil {
-		<-l.slots
-		return nil, err
+	for {
+		c, err := l.Listener.Accept()
+		if err != nil {
+			<-l.slots
+			return nil, err
+		}
+		key := connectionKey(c.RemoteAddr().String())
+		if !l.enter(key) {
+			c.Close()
+			continue
+		}
+		return &limitedConn{Conn: c, release: sync.OnceFunc(func() { l.leave(key) })}, nil
 	}
-	return &limitedConn{Conn: c, release: sync.OnceFunc(func() { <-l.slots })}, nil
+}
+
+func (l *limitedListener) enter(key string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if key != "" && l.clients[key] >= l.perClient {
+		return false
+	}
+	if key != "" {
+		l.clients[key]++
+	}
+	return true
+}
+
+func (l *limitedListener) leave(key string) {
+	l.mu.Lock()
+	if key != "" {
+		if l.clients[key]--; l.clients[key] <= 0 {
+			delete(l.clients, key)
+		}
+	}
+	l.mu.Unlock()
+	<-l.slots
+}
+
+// connectionKey returns "" for addresses without a limit of their own.
+func connectionKey(remote string) string {
+	ip, ok := parseIP(remote)
+	if ip = ip.Unmap(); !ok || ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() {
+		return ""
+	}
+	return addressKey(ip)
 }
 
 type limitedConn struct {

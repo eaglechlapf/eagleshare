@@ -36,6 +36,7 @@ type app struct {
 	unlockKey []byte
 
 	loginLimit *limiter
+	loginTotal *limiter
 	shareLimit *limiter
 
 	uploadsMu sync.Mutex
@@ -69,6 +70,7 @@ func newApp(cfg config, st *store) (*app, error) {
 		cfg: cfg, store: st, templates: tpl, unlockKey: key,
 		sessions:   &sessions{m: map[[32]byte]time.Time{}},
 		loginLimit: newLimiter(10, 5*time.Minute),
+		loginTotal: newLimiter(200, 5*time.Minute),
 		shareLimit: newLimiter(10, 5*time.Minute),
 		uploads:    map[string]*upload{},
 		downloads:  map[string]int64{},
@@ -193,8 +195,8 @@ func (a *app) handleAdmin(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *app) handleLogin(w http.ResponseWriter, r *http.Request) {
-	key := a.loginKey(r)
-	if !a.loginLimit.allow(key) {
+	key, ok := a.allowLogin(r)
+	if !ok {
 		log.Printf("Anmeldung gesperrt nach zu vielen Versuchen: %s", key)
 		w.Header().Set("Retry-After", "300")
 		writeError(w, http.StatusTooManyRequests, "Zu viele Versuche. Bitte in 5 Minuten noch einmal probieren.")
