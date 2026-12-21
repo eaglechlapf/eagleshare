@@ -100,6 +100,8 @@ input:not([type="checkbox"], [type="file"]), select {
 .file { display: flex; align-items: center; gap: 1rem; min-height: 3.5rem; padding: .625rem 0; border-bottom: 1px solid var(--line); color: inherit; text-decoration: none; }
 .file .name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .file svg { color: var(--muted); }
+.file .type { width: 1.625rem; height: 1.625rem; stroke-width: 1.6; }
+.type text { fill: currentColor; stroke: none; font: 700 5.5px system-ui, sans-serif; text-anchor: middle; }
 a.file:hover .name { text-decoration: underline; text-underline-offset: .2em; }
 a.file:hover svg { color: var(--ink); }
 .meta { color: var(--muted); font-size: .9375rem; font-variant-numeric: tabular-nums; }

@@ -12,8 +12,8 @@
   {{if or .Title (not $one)}}
   <ul class="files">
     {{range .Files}}<li>
-      {{if .Missing}}<div class="file"><span class="name">{{.Name}}</span><span class="meta">Nicht verfügbar</span></div>
-      {{else}}<a class="file" href="/s/{{$.ID}}/file/{{.ID}}" download><span class="name">{{.Name}}</span><span class="meta">{{size .Size}}</span>{{template "download-icon"}}</a>{{end}}
+      {{if .Missing}}<div class="file">{{template "file-icon" .Icon}}<span class="name">{{.Name}}</span><span class="meta">Nicht verfügbar</span></div>
+      {{else}}<a class="file" href="/s/{{$.ID}}/file/{{.ID}}" download>{{template "file-icon" .Icon}}<span class="name">{{.Name}}</span><span class="meta">{{size .Size}}</span>{{template "download-icon"}}</a>{{end}}
     </li>{{end}}
   </ul>
   {{end}}

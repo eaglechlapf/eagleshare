@@ -14,3 +14,17 @@
 {{define "theme"}}<button type="button" class="icon-button" id="theme" aria-label="Hell oder dunkel" title="Hell oder dunkel" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path class="fill" d="M12 4a8 8 0 0 1 0 16z"/></svg></button>{{end}}
 
 {{define "download-icon"}}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m-5-4.500 5 5 5-5M5 20h14"/></svg>{{end}}
+
+{{define "file-icon"}}<svg class="type" viewBox="0 0 24 24" aria-hidden="true">
+{{- if eq . "image"}}<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.500" cy="9.500" r="1.500"/><path d="m4 18 5-4.500 3 2.500 4-4 5 4.500"/>
+{{- else if eq . "video"}}<rect x="3" y="4" width="18" height="16" rx="2"/><path d="m10 9 5 3-5 3z"/>
+{{- else if eq . "audio"}}<path d="M9 18V6l11-2v12"/><circle cx="6.500" cy="18" r="2.500"/><circle cx="17.500" cy="16" r="2.500"/>
+{{- else if eq . "archive"}}<rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v9a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9M10 13h4"/>
+{{- else if eq . "app"}}<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M6.500 6.500h.01M9.500 6.500h.01"/>
+{{- else}}<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5"/>
+{{- if eq . "pdf"}}<text x="12" y="17.500">PDF</text>
+{{- else if eq . "text"}}<path d="M8.500 13h7M8.500 17h5"/>
+{{- else if eq . "sheet"}}<path d="M8.500 12.500h7v5h-7zM12 12.500v5M8.500 15h7"/>
+{{- else if eq . "slides"}}<path d="M9 17.500v-2M12 17.500v-5M15 17.500V14"/>
+{{- else if eq . "code"}}<path d="m10 12.500-2 2.250 2 2.250M14 12.500l2 2.250-2 2.250"/>
+{{- end}}{{end}}</svg>{{end}}

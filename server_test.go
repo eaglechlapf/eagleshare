@@ -442,6 +442,14 @@ func TestCleanName(t *testing.T) {
 	}
 }
 
+func TestFileIcons(t *testing.T) {
+	for name, want := range map[string]string{"a.PDF": "pdf", "foto.jpeg": "image", "backup.tar.gz": "archive", "ohne": "", "x.unbekannt": ""} {
+		if got := (fileView{Name: name}).Icon(); got != want {
+			t.Errorf("%s: %q, want %q", name, got, want)
+		}
+	}
+}
+
 func TestClientKey(t *testing.T) {
 	r := httptest.NewRequest("GET", "/", nil)
 	r.RemoteAddr = "10.0.0.1:1234"
