@@ -350,14 +350,14 @@ func (a *app) setCookie(w http.ResponseWriter, r *http.Request, name, value, pat
 
 // unlockToken proves that the visitor entered the password of a share. The key
 // is new on every start and never leaves the process.
-func (a *app) unlockToken(sh share, expires int64) string {
+func (a *app) unlockToken(g gate, expires int64) string {
 	mac := hmac.New(sha256.New, a.unlockKey)
-	fmt.Fprintf(mac, "%s\n%s\n%d", sh.ID, sh.PasswordHash, expires)
+	fmt.Fprintf(mac, "%s\n%s\n%d", g.ID, g.Hash, expires)
 	return strconv.FormatInt(expires, 10) + "." + hex.EncodeToString(mac.Sum(nil))
 }
 
-func (a *app) unlocked(r *http.Request, sh share) bool {
-	if sh.PasswordHash == "" {
+func (a *app) unlocked(r *http.Request, g gate) bool {
+	if g.Hash == "" {
 		return true
 	}
 	c, err := r.Cookie("eagleshare_unlock")
@@ -369,7 +369,7 @@ func (a *app) unlocked(r *http.Request, sh share) bool {
 	if err != nil || time.Now().Unix() >= expires {
 		return false
 	}
-	return hmac.Equal([]byte(c.Value), []byte(a.unlockToken(sh, expires)))
+	return hmac.Equal([]byte(c.Value), []byte(a.unlockToken(g, expires)))
 }
 
 func (a *app) securityHeaders(next http.Handler) http.Handler {

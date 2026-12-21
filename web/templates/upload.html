@@ -1,0 +1,18 @@
+{{template "head"}}{{$title := .Title}}{{if not $title}}{{$title = t "Send files"}}{{end}}<title>{{$title}} – EagleShare</title>
+{{if .Remaining}}{{template "messages"}}<script src="{{asset "common.js"}}" defer></script>
+<script src="{{asset "upload.js"}}" defer></script>
+{{end}}</head>
+<body class="centered">
+<header class="top">{{template "brand"}}<div class="actions">{{template "language" ""}}{{template "theme"}}</div></header>
+<main class="send">
+  <h1>{{$title}}</h1>
+  {{if .Remaining}}
+  <p class="lead" id="note" aria-live="polite">{{t "Only the person who runs this site can see what you send."}}</p>
+  <noscript><p class="error">{{t "Sending files needs JavaScript."}}</p></noscript>
+  {{template "drop" .SizeLimit}}
+  {{if or .Counted .ExpiresAt}}<p class="limits" id="limits">{{if .Counted}}<span id="remaining">{{count .Remaining "{n} more file possible" "{n} more files possible"}}</span>{{end}}{{with .ExpiresAt}}<span>{{t "available until {date}" "date" (date .)}}</span>{{end}}</p>{{end}}
+  <ul class="rows" id="uploads" aria-label="{{t "Your files"}}"></ul>
+  {{else}}<p class="lead">{{t "This link does not accept any more files."}}</p>{{end}}
+</main>
+</body>
+</html>

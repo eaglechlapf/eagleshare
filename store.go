@@ -18,6 +18,8 @@ type file struct {
 	CreatedAt time.Time `json:"createdAt"`
 	Public    bool      `json:"public,omitempty"` // listed on the start page
 	FolderID  string    `json:"folderId,omitempty"`
+	LinkID    string    `json:"linkId,omitempty"` // the upload link it came through
+	LinkTitle string    `json:"linkTitle,omitempty"`
 }
 
 type folder struct {
@@ -41,10 +43,11 @@ func (s share) expired(now time.Time) bool {
 }
 
 type state struct {
-	Files     []file   `json:"files"`
-	Shares    []share  `json:"shares"`
-	Folders   []folder `json:"folders,omitempty"`
-	DeviceKey []byte   `json:"deviceKey,omitempty"` // signs the cookie of known browsers
+	Files       []file       `json:"files"`
+	Shares      []share      `json:"shares"`
+	Folders     []folder     `json:"folders,omitempty"`
+	UploadLinks []uploadLink `json:"uploadLinks,omitempty"`
+	DeviceKey   []byte       `json:"deviceKey,omitempty"` // signs the cookie of known browsers
 }
 
 func (s *state) file(id string) (file, bool) {

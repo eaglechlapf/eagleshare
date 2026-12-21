@@ -6,6 +6,7 @@ A self-hosted service for sharing files. You upload files in the browser and sen
 
 - Links to one or more files, downloaded one by one or as a ZIP
 - Password and expiry date for each link, both optional
+- Upload links through which others can send you files, optionally with a password, an expiry date, a maximum file size and a maximum number of files
 - Start page with the files you explicitly publish, sorted into folders and searchable
 - Large files: an upload continues by itself after the connection drops
 - Light and dark mode, also on the phone
@@ -58,6 +59,18 @@ Things to know:
 - The container `eagleshare-init-1` ends up as "exited - code 0". That is correct, it is only needed at startup.
 
 To update, open the stack and choose **Pull and redeploy**. Your files and links are kept.
+
+## Receiving files
+
+Under **Upload links** on the admin page you create a link through which others can send you files without an account. All settings are optional:
+
+- **Password** and **expiry date**, as with download links. An upload that started in time may still finish after the link has expired.
+- **Size per file**. `MAX_FILE_SIZE` applies in addition.
+- **Number of files** that may arrive through this link in total. Deleting a file does not make room for another one. Without a number, a link accepts 1000 files.
+
+Only you see the files that arrive, together with the link they came through. Visitors see neither the files of others nor their own from earlier visits. Nothing is shared until you publish a file or create a download link for it. When you delete an upload link, the files stay.
+
+EagleShare does not scan files for viruses. Check files from strangers before you open them.
 
 ## Settings
 
@@ -117,6 +130,8 @@ location / {
 - After 10 wrong passwords, sign-in is blocked for 5 minutes. A browser that has signed in before is not locked out by other people's failed attempts.
 - With Docker Desktop (Windows, macOS), and behind a proxy without `TRUST_PROXY`, EagleShare usually sees all visitors under the same address. The lockout then applies to everyone together: failed attempts by strangers can lock out a new browser, or the recipients of a password-protected link, for 5 minutes.
 - A public address can hold at most 100 connections at a time. Behind a proxy, the proxy has to limit connections per visitor.
+- Uploads through upload links always leave at least 1 GB of the disk free. Without a size and number limit, anyone with the link can otherwise fill the disk, so set limits for links that many people know.
+- Shortcuts and similar files that Windows evaluates as soon as you open their folder (such as `.lnk`, `.url`, `desktop.ini`) are stored with the ending `.blocked` if they come through an upload link.
 - Link passwords are only stored as a hash (PBKDF2). Links contain 128 bits of randomness and cannot be guessed.
 - The admin password is stored in plain text in `.env`, so protect that file. Alternatively, EagleShare reads it from the file named in `ADMIN_PASSWORD_FILE`.
 

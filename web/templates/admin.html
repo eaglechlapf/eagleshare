@@ -1,18 +1,13 @@
 {{template "head"}}<title>EagleShare</title>
-{{template "messages"}}<script src="{{asset "admin.js"}}" defer></script>
+{{template "messages"}}<script src="{{asset "common.js"}}" defer></script>
+<script src="{{asset "admin.js"}}" defer></script>
 </head>
 <body>
 <header class="top">{{template "brand"}}<div class="actions">{{template "language" ""}}{{template "theme"}}<button type="button" class="quiet" id="logout">{{t "Sign out"}}</button></div></header>
 <main class="admin">
   <h1 class="visually-hidden">{{t "Manage files"}}</h1>
-  <label class="drop" id="drop">
-    <input type="file" id="picker" multiple>
-    <strong>{{t "Drop files here"}}</strong>
-    <span>{{t "or click to choose them"}}</span>
-    <span id="limit" hidden></span>
-  </label>
+  {{template "drop" .}}
   <ul class="rows" id="uploads" aria-label="{{t "Uploads in progress"}}"></ul>
-  <p class="error" id="problem" role="alert" hidden></p>
 
   <section aria-labelledby="files-title">
     <div class="heading"><h2 id="files-title">{{t "Files"}}</h2><button type="button" class="quiet" id="folder-new">{{t "New folder"}}</button></div>
@@ -23,9 +18,15 @@
   </section>
 
   <section aria-labelledby="shares-title">
-    <h2 id="shares-title">{{t "Links"}}</h2>
+    <h2 id="shares-title">{{t "Download links"}}</h2>
     <ul class="rows" id="shares"></ul>
     <p class="empty" id="shares-empty" hidden>{{t "No links yet. Select files and create one."}}</p>
+  </section>
+
+  <section aria-labelledby="receive-title">
+    <div class="heading"><h2 id="receive-title">{{t "Upload links"}}</h2><button type="button" class="quiet" id="receive-new">{{t "New upload link"}}</button></div>
+    <ul class="rows" id="receive"></ul>
+    <p class="empty" id="receive-empty" hidden>{{t "Create an upload link to let others send you files."}}</p>
   </section>
 </main>
 
@@ -40,34 +41,38 @@
   <form id="share-form" class="stack">
     <h2 id="share-heading">{{t "Create link"}}</h2>
     <p class="lead" id="share-files"></p>
-    <label>{{t "Title"}} <small>{{t "optional, shown to recipients"}}</small>
-      <input name="title" maxlength="120" autocomplete="off">
-    </label>
-    <label>{{t "Password"}} <small>{{t "optional"}}</small>
-      <input name="password" type="text" maxlength="64" autocomplete="off" spellcheck="false" autocapitalize="off">
-    </label>
-    <label>{{t "Expiry date"}} <small>{{t "optional"}}</small>
-      <select name="expiry">
-        <option value="">{{t "Never expires"}}</option>
-        <option value="1">{{t "In 1 day"}}</option>
-        <option value="7">{{t "In 7 days"}}</option>
-        <option value="30">{{t "In 30 days"}}</option>
-        <option value="custom">{{t "Custom date"}}</option>
-      </select>
-    </label>
-    <label id="custom-expiry" hidden>{{t "Expires on"}}
-      <input name="date" type="datetime-local">
-    </label>
+    {{template "link-fields" (t "optional, shown to recipients")}}
     <p class="error" role="alert" hidden></p>
     <div class="buttons"><button type="button" class="quiet" data-close>{{t "Cancel"}}</button><button class="primary">{{t "Create link"}}</button></div>
   </form>
-  <div id="share-result" class="stack" hidden>
-    <h2>{{t "Your link is ready"}}</h2>
+</dialog>
+
+<dialog id="receive-dialog" aria-labelledby="receive-heading">
+  <form id="receive-form" class="stack">
+    <h2 id="receive-heading">{{t "New upload link"}}</h2>
+    <p class="lead">{{t "Anyone with this link can send you files. Only you see what arrives."}}</p>
+    {{template "link-fields" (t "optional, shown to visitors")}}
+    <div class="pair">
+      <label>{{t "Size per file"}} <small>{{t "optional"}}</small>
+        <span class="joined"><input name="size" type="number" min="0.001" step="any" inputmode="decimal"><select name="unit" aria-label="{{t "Unit"}}"><option value="1000000">MB</option><option value="1000000000">GB</option></select></span>
+      </label>
+      <label>{{t "Number of files"}} <small>{{t "optional"}}</small>
+        <input name="number" type="number" min="1" max="1000" step="1" inputmode="numeric">
+      </label>
+    </div>
+    <p class="error" role="alert" hidden></p>
+    <div class="buttons"><button type="button" class="quiet" data-close>{{t "Cancel"}}</button><button class="primary">{{t "Create link"}}</button></div>
+  </form>
+</dialog>
+
+<dialog id="result-dialog" aria-labelledby="result-heading">
+  <div class="stack">
+    <h2 id="result-heading">{{t "Your link is ready"}}</h2>
     <label>{{t "Link"}}
-      <input id="share-url" readonly>
+      <input id="result-url" readonly>
     </label>
-    <p class="hint" id="share-hint" hidden></p>
-    <div class="buttons"><button type="button" class="quiet" data-close>{{t "Close"}}</button><button type="button" class="primary" id="share-copy">{{t "Copy link"}}</button></div>
+    <p class="hint" id="result-hint" hidden></p>
+    <div class="buttons"><button type="button" class="quiet" data-close>{{t "Close"}}</button><button type="button" class="primary" id="result-copy">{{t "Copy link"}}</button></div>
   </div>
 </dialog>
 
@@ -108,3 +113,23 @@
 </dialog>
 </body>
 </html>
+
+{{/* The dot says what the title is for. */}}
+{{define "link-fields"}}<label>{{t "Title"}} <small>{{.}}</small>
+      <input name="title" maxlength="120" autocomplete="off">
+    </label>
+    <label>{{t "Password"}} <small>{{t "optional"}}</small>
+      <input name="password" type="text" maxlength="64" autocomplete="off" spellcheck="false" autocapitalize="off">
+    </label>
+    <label>{{t "Expiry date"}} <small>{{t "optional"}}</small>
+      <select name="expiry">
+        <option value="">{{t "Never expires"}}</option>
+        <option value="1">{{t "In 1 day"}}</option>
+        <option value="7">{{t "In 7 days"}}</option>
+        <option value="30">{{t "In 30 days"}}</option>
+        <option value="custom">{{t "Custom date"}}</option>
+      </select>
+    </label>
+    <label class="custom-expiry" hidden>{{t "Expires on"}}
+      <input name="date" type="datetime-local">
+    </label>{{end}}

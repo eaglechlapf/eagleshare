@@ -33,6 +33,15 @@
 {{- else if eq . "code"}}<path d="m10 12.500-2 2.250 2 2.250M14 12.500l2 2.250-2 2.250"/>
 {{- end}}{{end}}</svg>{{end}}
 
+{{/* The dot is the largest size allowed, 0 if there is no limit. */}}
+{{define "drop"}}<label class="drop" id="drop">
+    <input type="file" id="picker" multiple>
+    <strong>{{t "Drop files here"}}</strong>
+    <span>{{t "or click to choose them"}}</span>
+    {{if .}}<span>{{t "Up to {size} per file" "size" (size .)}}</span>{{end}}
+  </label>
+  <p class="error" id="problem" role="alert" hidden></p>{{end}}
+
 {{define "messages"}}<script type="application/json" id="messages">{{messages}}</script>
 <script src="{{asset "i18n.js"}}" defer></script>
 {{end}}

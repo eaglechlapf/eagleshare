@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -33,9 +34,14 @@ type upload struct {
 	name   string
 	size   int64
 	offset int64
+	link   string // the upload link of a visitor, empty for the admin
 	path   string
-	used   time.Time
+	used   time.Time // when data last arrived
 	done   bool
+
+	// Readable without the lock:
+	arrived   atomic.Int64 // same as offset
+	cancelled atomic.Bool  // whoever holds the lock removes it when done
 }
 
 var reservedNames = regexp.MustCompile(`(?i)^(con|prn|aux|nul|conin\$|conout\$|com[0-9¹²³]|lpt[0-9¹²³])\s*(\.|$)`)
@@ -141,11 +147,16 @@ func (a *app) openFile(f file) (*slowFile, os.FileInfo, error) {
 }
 
 func (a *app) handleUploadCreate(w http.ResponseWriter, r *http.Request) {
+	a.createUpload(w, r, "")
+}
+
+// createUpload starts an upload of the admin or, with a link, of a visitor.
+func (a *app) createUpload(w http.ResponseWriter, r *http.Request, link string) {
 	var in struct {
 		Name string `json:"name"`
 		Size int64  `json:"size"`
 	}
-	if !readJSON(w, r, &in) {
+	if !readJSON(w, r, smallBody, &in) {
 		return
 	}
 	if in.Size < 0 {
@@ -157,11 +168,14 @@ func (a *app) handleUploadCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := randomID()
-	u := &upload{name: cleanName(in.Name), size: in.Size, path: filepath.Join(a.cfg.UploadDir, partsDir, id), used: time.Now()}
+	u := &upload{name: cleanName(in.Name), size: in.Size, link: link, path: filepath.Join(a.cfg.UploadDir, partsDir, id), used: time.Now()}
 	a.uploadsMu.Lock()
 	defer a.uploadsMu.Unlock()
 	if len(a.uploads) >= maxUploads {
 		writeError(w, http.StatusTooManyRequests, "Too many unfinished uploads.")
+		return
+	}
+	if link != "" && !a.admitVisitor(w, link, in.Size) {
 		return
 	}
 	if err := os.MkdirAll(filepath.Dir(u.path), 0o700); err != nil {
@@ -178,13 +192,23 @@ func (a *app) handleUploadCreate(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, map[string]any{"id": id})
 }
 
-// lockUpload finds an upload and claims it. The caller must unlock it.
-func (a *app) lockUpload(w http.ResponseWriter, r *http.Request) *upload {
+// findUpload only finds uploads through the link they belong to, and those of
+// the admin only through the admin's addresses, which have no link.
+func (a *app) findUpload(w http.ResponseWriter, r *http.Request) *upload {
 	a.uploadsMu.Lock()
 	u := a.uploads[r.PathValue("id")]
 	a.uploadsMu.Unlock()
-	if u == nil {
+	if u == nil || u.link != r.PathValue("link") {
 		writeError(w, http.StatusNotFound, "This upload no longer exists.")
+		return nil
+	}
+	return u
+}
+
+// lockUpload finds an upload and claims it. The caller must release it.
+func (a *app) lockUpload(w http.ResponseWriter, r *http.Request) *upload {
+	u := a.findUpload(w, r)
+	if u == nil {
 		return nil
 	}
 	if !u.mu.TryLock() {
@@ -192,13 +216,19 @@ func (a *app) lockUpload(w http.ResponseWriter, r *http.Request) *upload {
 		writeError(w, http.StatusConflict, "The upload is busy right now.")
 		return nil
 	}
-	if u.done {
-		u.mu.Unlock()
+	if u.done || u.cancelled.Load() {
+		a.release(u)
 		writeError(w, http.StatusNotFound, "This upload no longer exists.")
 		return nil
 	}
-	u.used = time.Now()
 	return u
+}
+
+func (a *app) release(u *upload) {
+	u.mu.Unlock()
+	if u.cancelled.Load() {
+		a.dropCancelledUploads()
+	}
 }
 
 func (a *app) forgetUpload(id string) {
@@ -209,7 +239,7 @@ func (a *app) forgetUpload(id string) {
 
 func (a *app) handleUploadStatus(w http.ResponseWriter, r *http.Request) {
 	if u := a.lockUpload(w, r); u != nil {
-		defer u.mu.Unlock()
+		defer a.release(u)
 		writeJSON(w, http.StatusOK, map[string]any{"offset": u.offset})
 	}
 }
@@ -230,7 +260,7 @@ func (a *app) handleUploadChunk(w http.ResponseWriter, r *http.Request) {
 	if u == nil {
 		return
 	}
-	defer u.mu.Unlock()
+	defer a.release(u)
 	offset, err := strconv.ParseInt(r.URL.Query().Get("offset"), 10, 64)
 	if err != nil || offset != u.offset {
 		writeJSON(w, http.StatusConflict, map[string]any{"error": "Wrong position.", "offset": u.offset})
@@ -249,8 +279,11 @@ func (a *app) handleUploadChunk(w http.ResponseWriter, r *http.Request) {
 	rc := http.NewResponseController(w)
 	body := http.MaxBytesReader(w, r.Body, min(maxChunk, u.size-u.offset))
 	n, err := io.Copy(f, idleReader{body, rc})
+	u.arrived.Add(n)
 	u.offset += n // what arrived stays, the browser continues from there
-	u.used = time.Now()
+	if n > 0 {
+		u.used = time.Now()
+	}
 	rc.SetWriteDeadline(time.Now().Add(time.Minute))
 	var tooBig *http.MaxBytesError
 	var pathErr *os.PathError
@@ -271,7 +304,7 @@ func (a *app) handleUploadComplete(w http.ResponseWriter, r *http.Request) {
 	if u == nil {
 		return
 	}
-	defer u.mu.Unlock()
+	defer a.release(u)
 	if u.offset != u.size {
 		writeError(w, http.StatusConflict, "The file is not complete yet.")
 		return
@@ -281,10 +314,28 @@ func (a *app) handleUploadComplete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	f := file{ID: randomID(), Name: u.name, Size: u.size, CreatedAt: time.Now().UTC()}
+	diskName := u.name
+	if u.link != "" {
+		diskName = harmlessName(diskName)
+	}
 	// The store lock also makes sure two uploads never pick the same name.
 	err := a.store.update(func(s *state) error {
+		if u.link != "" {
+			if err := s.receive(u.link, &f); err != nil {
+				return err
+			}
+		}
+		// Known names are skipped without asking the disk, which may be slow.
+		// Windows does not tell upper from lower case.
+		taken := make(map[string]bool, len(s.Files))
+		for _, other := range s.Files {
+			taken[strings.ToLower(other.DiskName)] = true
+		}
 		for n := 1; ; n++ {
-			f.DiskName = numbered(u.name, n)
+			f.DiskName = numbered(diskName, n)
+			if taken[strings.ToLower(f.DiskName)] {
+				continue
+			}
 			_, err := os.Lstat(a.diskPath(f))
 			if errors.Is(err, os.ErrNotExist) {
 				break
@@ -304,11 +355,23 @@ func (a *app) handleUploadComplete(w http.ResponseWriter, r *http.Request) {
 		if _, statErr := os.Lstat(u.path); errors.Is(statErr, os.ErrNotExist) && f.DiskName != "" {
 			os.Rename(a.diskPath(f), u.path)
 		}
+		if errors.Is(err, errLinkFull) {
+			writeError(w, http.StatusForbidden, "This link does not accept any more files.")
+			return
+		}
+		if errors.Is(err, errNotFound) {
+			writeError(w, http.StatusNotFound, "This link is not available")
+			return
+		}
 		writeDiskError(w, err)
 		return
 	}
 	u.done = true
 	a.forgetUpload(r.PathValue("id"))
+	if u.link != "" {
+		a.finishVisitorUpload(w, r, f)
+		return
+	}
 	writeJSON(w, http.StatusCreated, a.fileView(f))
 }
 
@@ -322,26 +385,33 @@ func syncFile(path string) error {
 }
 
 func (a *app) handleUploadCancel(w http.ResponseWriter, r *http.Request) {
-	u := a.lockUpload(w, r)
+	u := a.findUpload(w, r)
 	if u == nil {
 		return
 	}
-	defer u.mu.Unlock()
-	u.done = true
-	os.Remove(u.path)
-	a.forgetUpload(r.PathValue("id"))
+	u.cancelled.Store(true)
+	a.dropCancelledUploads()
 	w.WriteHeader(http.StatusNoContent)
 }
 
 // dropStaleUploads removes uploads nobody continued.
 func (a *app) dropStaleUploads(maxIdle time.Duration) {
+	a.dropUploads(func(u *upload) bool { return time.Since(u.used) > maxIdle })
+}
+
+func (a *app) dropCancelledUploads() {
+	a.dropUploads(func(u *upload) bool { return u.cancelled.Load() })
+}
+
+// dropUploads removes the matching uploads, except those receiving data.
+func (a *app) dropUploads(match func(*upload) bool) {
 	a.uploadsMu.Lock()
 	defer a.uploadsMu.Unlock()
 	for id, u := range a.uploads {
 		if !u.mu.TryLock() {
 			continue
 		}
-		if time.Since(u.used) > maxIdle {
+		if match(u) {
 			u.done = true
 			os.Remove(u.path)
 			delete(a.uploads, id)
@@ -354,7 +424,7 @@ func (a *app) handleFilePublish(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Public bool `json:"public"`
 	}
-	if !readJSON(w, r, &in) {
+	if !readJSON(w, r, smallBody, &in) {
 		return
 	}
 	err := a.store.update(func(s *state) error {

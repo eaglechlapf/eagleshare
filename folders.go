@@ -133,7 +133,7 @@ func (a *app) handleFilesMove(w http.ResponseWriter, r *http.Request) {
 		NewFolder *string  `json:"newFolder"`
 		Publish   bool     `json:"publish"`
 	}
-	if !readJSON(w, r, &in) {
+	if !readJSON(w, r, listBody, &in) {
 		return
 	}
 	var newName string
@@ -180,7 +180,7 @@ func readFolderName(w http.ResponseWriter, r *http.Request) (string, bool) {
 	var in struct {
 		Name string `json:"name"`
 	}
-	if !readJSON(w, r, &in) {
+	if !readJSON(w, r, smallBody, &in) {
 		return "", false
 	}
 	name, ok := cleanFolderName(in.Name)

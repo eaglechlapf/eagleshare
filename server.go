@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"sync"
 	"syscall"
@@ -51,6 +52,8 @@ type app struct {
 	downloads   map[string]int64 // counted, but not saved yet
 
 	proxyHint sync.Once
+
+	freeSpace func() (int64, bool) // on the disk with the upload folder
 }
 
 func newApp(cfg config, st *store) (*app, error) {
@@ -83,6 +86,7 @@ func newApp(cfg config, st *store) (*app, error) {
 		shareLimit: newLimiter(10, 5*time.Minute),
 		uploads:    map[string]*upload{},
 		downloads:  map[string]int64{},
+		freeSpace:  func() (int64, bool) { return freeDiskSpace(cfg.UploadDir) },
 	}, nil
 }
 
@@ -117,6 +121,7 @@ func (a *app) cleanupLoop(ctx context.Context) {
 			return
 		case <-save.C:
 			a.flushDownloads()
+			a.dropStaleVisitorUploads()
 		case <-t.C:
 			a.dropStaleUploads(uploadIdleTime)
 		}
@@ -150,6 +155,14 @@ func (a *app) handler() http.Handler {
 	mux.HandleFunc("GET /s/{share}/file/{file}", a.handleShareFile)
 	mux.HandleFunc("GET /s/{share}/zip", a.handleShareZip)
 
+	mux.HandleFunc("GET /u/{link}", a.handleUploadPage)
+	mux.HandleFunc("POST /u/{link}", a.handleUploadPageUnlock)
+	mux.Handle("POST /u/{link}/files", a.visitor(a.handleVisitorUploadCreate))
+	mux.Handle("GET /u/{link}/files/{id}", a.visitor(a.handleUploadStatus))
+	mux.Handle("PUT /u/{link}/files/{id}", a.visitor(a.handleUploadChunk))
+	mux.Handle("POST /u/{link}/files/{id}/complete", a.visitor(a.handleUploadComplete))
+	mux.Handle("DELETE /u/{link}/files/{id}", a.visitor(a.handleUploadCancel))
+
 	mux.Handle("POST /api/login", requireHeader(http.HandlerFunc(a.handleLogin)))
 	admin := func(pattern string, h http.HandlerFunc) {
 		mux.Handle(pattern, requireHeader(a.requireAdmin(h)))
@@ -169,6 +182,8 @@ func (a *app) handler() http.Handler {
 	admin("DELETE /api/files/{id}", a.handleFileDelete)
 	admin("POST /api/shares", a.handleShareCreate)
 	admin("DELETE /api/shares/{id}", a.handleShareDelete)
+	admin("POST /api/upload-links", a.handleUploadLinkCreate)
+	admin("DELETE /api/upload-links/{id}", a.handleUploadLinkDelete)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) { a.renderUnavailable(w, r) })
 	return a.securityHeaders(mux)
 }
@@ -213,7 +228,7 @@ func (a *app) handlePublicFile(w http.ResponseWriter, r *http.Request) {
 
 func (a *app) handleAdmin(w http.ResponseWriter, r *http.Request) {
 	if a.isAdmin(r) {
-		a.render(w, r, http.StatusOK, "admin.html", nil)
+		a.render(w, r, http.StatusOK, "admin.html", a.cfg.MaxFileSize)
 		return
 	}
 	a.render(w, r, http.StatusOK, "login.html", nil)
@@ -230,7 +245,7 @@ func (a *app) handleLogin(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Password string `json:"password"`
 	}
-	if !readJSON(w, r, &in) {
+	if !readJSON(w, r, smallBody, &in) {
 		return
 	}
 	if !equalSecret(in.Password, a.cfg.AdminPassword) {
@@ -262,6 +277,8 @@ type fileView struct {
 	Public    bool      `json:"public"`
 	Missing   bool      `json:"missing"` // removed from the folder on the host
 	FolderID  string    `json:"folderId"`
+	LinkID    string    `json:"linkId"` // set if a visitor sent it
+	LinkTitle string    `json:"linkTitle"`
 	Folder    string    `json:"-"` // name, only filled in for search results
 }
 
@@ -281,6 +298,7 @@ func (a *app) fileView(f file) fileView {
 	return fileView{
 		ID: f.ID, Name: f.Name, DiskName: f.DiskName, Size: f.Size, CreatedAt: f.CreatedAt,
 		Public: f.Public, Missing: err != nil || !info.Mode().IsRegular(), FolderID: f.FolderID,
+		LinkID: f.LinkID, LinkTitle: f.LinkTitle,
 	}
 }
 
@@ -298,9 +316,13 @@ func (a *app) handleState(w http.ResponseWriter, r *http.Request) {
 		sh.Downloads += a.unsavedDownloads(sh.ID)
 		shares = append(shares, viewShare(sh))
 	}
+	links := make([]uploadLinkView, 0, len(s.UploadLinks))
+	for _, l := range slices.Backward(s.UploadLinks) {
+		links = append(links, viewUploadLink(l))
+	}
 	newestFirst(files)
 	sort.SliceStable(shares, func(i, j int) bool { return shares[i].CreatedAt.After(shares[j].CreatedAt) })
-	writeJSON(w, http.StatusOK, map[string]any{"files": files, "shares": shares, "folders": append([]folder{}, s.Folders...), "baseUrl": a.cfg.BaseURL, "maxFileSize": a.cfg.MaxFileSize})
+	writeJSON(w, http.StatusOK, map[string]any{"files": files, "shares": shares, "uploadLinks": links, "folders": append([]folder{}, s.Folders...), "baseUrl": a.cfg.BaseURL, "maxFileSize": a.cfg.MaxFileSize})
 }
 
 func (a *app) render(w http.ResponseWriter, r *http.Request, status int, name string, data any) {
@@ -315,8 +337,15 @@ func (a *app) render(w http.ResponseWriter, r *http.Request, status int, name st
 	}
 }
 
-func readJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(dst); err != nil {
+// Request bodies are held in memory. Strangers may only send small ones, or
+// many connections together would exhaust it.
+const (
+	smallBody = 16 << 10
+	listBody  = 1 << 20 // for the admin's lists of files
+)
+
+func readJSON(w http.ResponseWriter, r *http.Request, limit int64, dst any) bool {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit)).Decode(dst); err != nil {
 		writeError(w, http.StatusBadRequest, "The request was invalid.")
 		return false
 	}

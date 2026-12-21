@@ -6,6 +6,7 @@ Selbst gehosteter Dienst zum Teilen von Dateien. Du lädst Dateien im Browser ho
 
 - Links mit einer oder mehreren Dateien, einzeln oder als ZIP
 - Passwort und Ablaufdatum pro Link, beides optional
+- Upload-Links, über die dir andere Dateien senden können, wahlweise mit Passwort, Ablaufdatum, Höchstgröße und Höchstzahl der Dateien
 - Startseite mit Dateien, die du ausdrücklich veröffentlichst, sortiert in Ordner und mit Suche
 - Große Dateien: Der Upload läuft nach einem Verbindungsabbruch von selbst weiter
 - Heller und dunkler Modus, auch auf dem Handy
@@ -58,6 +59,18 @@ Darauf kommt es an:
 - Der Container `eagleshare-init-1` steht danach auf „exited - code 0“. Das ist richtig so, er wird nur beim Start gebraucht.
 
 Für ein Update öffnest du den Stack und wählst **Pull and redeploy**. Deine Dateien und Links bleiben erhalten.
+
+## Dateien empfangen
+
+Unter **Upload-Links** in der Verwaltung erstellst du einen Link, über den dir andere ohne Konto Dateien senden können. Alle Angaben sind optional:
+
+- **Passwort** und **Ablaufdatum** wie bei Download-Links. Ein rechtzeitig begonnener Upload darf nach dem Ablauf noch fertig werden.
+- **Größe pro Datei**. `MAX_FILE_SIZE` gilt zusätzlich.
+- **Anzahl Dateien**, die insgesamt über diesen Link ankommen dürfen. Löschst du eine Datei, wird dadurch kein Platz für eine neue frei. Ohne Angabe nimmt ein Link 1000 Dateien an.
+
+Nur du siehst die angekommenen Dateien und über welchen Link sie kamen. Besucher sehen weder die Dateien anderer noch ihre eigenen von früheren Besuchen. Geteilt wird nichts, bis du eine Datei veröffentlichst oder einen Download-Link dafür erstellst. Löschst du einen Upload-Link, bleiben die Dateien erhalten.
+
+EagleShare prüft Dateien nicht auf Viren. Prüfe Dateien von Fremden, bevor du sie öffnest.
 
 ## Einstellungen
 
@@ -117,6 +130,8 @@ location / {
 - Nach 10 falschen Passwörtern ist für 5 Minuten Schluss. Ein Browser, der schon einmal angemeldet war, wird von fremden Fehlversuchen nicht ausgesperrt.
 - Unter Docker Desktop (Windows, macOS) und hinter einem Proxy ohne `TRUST_PROXY` sieht EagleShare meist alle Besucher unter derselben Adresse. Dann gilt die Sperre für alle gemeinsam: Fremde Fehlversuche können einen neuen Browser oder die Empfänger eines Links mit Passwort für 5 Minuten aussperren.
 - Von einer öffentlichen Adresse sind höchstens 100 Verbindungen gleichzeitig möglich. Hinter einem Proxy muss dieser die Verbindungen pro Besucher begrenzen.
+- Uploads über Upload-Links lassen immer mindestens 1 GB auf dem Datenträger frei. Ohne Grenzen für Größe und Anzahl kann ihn sonst jeder mit dem Link füllen. Setze deshalb Grenzen, wenn viele den Link kennen.
+- Verknüpfungen und ähnliche Dateien, die Windows schon beim Öffnen des Ordners auswertet (etwa `.lnk`, `.url`, `desktop.ini`), werden mit der Endung `.blocked` gespeichert, wenn sie über einen Upload-Link kommen.
 - Link-Passwörter werden nur als Hash gespeichert (PBKDF2). Links enthalten 128 Bit Zufall und sind nicht zu erraten.
 - Das Admin-Passwort steht im Klartext in der `.env`. Schütze die Datei entsprechend. Alternativ liest EagleShare es aus der Datei, die `ADMIN_PASSWORD_FILE` nennt.
 

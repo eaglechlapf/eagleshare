@@ -111,7 +111,7 @@ func TestAdminNeedsLoginAndHeader(t *testing.T) {
 	_, c := newTestApp(t)
 	for _, req := range [][2]string{
 		{"GET", "/api/state"}, {"POST", "/api/uploads"}, {"PUT", "/api/uploads/x"}, {"GET", "/api/uploads/x"}, {"DELETE", "/api/uploads/x"},
-		{"POST", "/api/uploads/x/complete"}, {"POST", "/api/files/move"}, {"POST", "/api/folders"}, {"PUT", "/api/folders/x"}, {"DELETE", "/api/folders/x"}, {"PUT", "/api/files/x"}, {"DELETE", "/api/files/x"}, {"POST", "/api/shares"}, {"DELETE", "/api/shares/x"}, {"POST", "/api/logout"},
+		{"POST", "/api/uploads/x/complete"}, {"POST", "/api/files/move"}, {"POST", "/api/folders"}, {"PUT", "/api/folders/x"}, {"DELETE", "/api/folders/x"}, {"PUT", "/api/files/x"}, {"DELETE", "/api/files/x"}, {"POST", "/api/shares"}, {"DELETE", "/api/shares/x"}, {"POST", "/api/upload-links"}, {"DELETE", "/api/upload-links/x"}, {"POST", "/api/logout"},
 	} {
 		c.api(401, req[0], req[1], nil, nil)
 	}
@@ -631,7 +631,7 @@ func TestTranslationsAreComplete(t *testing.T) {
 	}
 	collect("web/templates/*.html", `\bt `+str, `\bcount \S+ `+str+` `+str, `\bcount \([^)]*\) `+str+` `+str)
 	collect("web/static/*.js", `\bt\(`+jsStr, `\bcount\([^']*`+jsStr+`, `+jsStr, `body\.error \|\| `+jsStr)
-	collect("[a-z]*.go", `writeError\(w, [\w.]+, `+str, `Error: `+str, `"error": `+str)
+	collect("[a-z]*.go", `writeError\(w, [\w.]+, `+str, `renderGate\(w, r, [\w.]+, g, `+str, `"error": `+str)
 	if len(used) < 100 {
 		t.Fatalf("only %d texts found, the patterns are out of date", len(used))
 	}

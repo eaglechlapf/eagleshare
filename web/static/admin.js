@@ -1,65 +1,10 @@
-const $ = (id) => document.getElementById(id);
-const CHUNK = 8 * 1024 * 1024; // passes the request limits of common proxies
-const HEADERS = { 'X-EagleShare': '1' };
-
-let data = { files: [], shares: [], folders: [], baseUrl: '', maxFileSize: 0 };
+let data = { files: [], shares: [], uploadLinks: [], folders: [], baseUrl: '', maxFileSize: 0 };
 const selected = new Set();
 const openFolders = new Set();
 
 // --- Helpers ---------------------------------------------------------------
 
-class ApiError extends Error {
-  constructor(status, body) {
-    super(t(body.error || 'The server reported an error.'));
-    this.status = status;
-    this.body = body;
-  }
-}
-
-function checkStatus(status, body) {
-  if (status === 401) location.reload(); // shows the login
-  if (status >= 400) throw new ApiError(status, body || {});
-  return body;
-}
-
-async function api(method, path, body) {
-  let res;
-  try {
-    res = await fetch(path, {
-      method,
-      headers: body ? { ...HEADERS, 'Content-Type': 'application/json' } : HEADERS,
-      body: body && JSON.stringify(body),
-    });
-  } catch {
-    throw new Error(t('The server cannot be reached.'));
-  }
-  return checkStatus(res.status, await res.json().catch(() => null));
-}
-
-function el(tag, props = {}, ...children) {
-  const node = Object.assign(document.createElement(tag), props);
-  node.append(...children);
-  return node;
-}
-
-function button(label, onclick, accessibleName) {
-  const b = el('button', { type: 'button', className: 'quiet', textContent: label, onclick });
-  if (accessibleName) b.setAttribute('aria-label', accessibleName);
-  return b;
-}
-
-function formatSize(n) {
-  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
-  let i = 0;
-  while (n >= 1000 && i < units.length - 1) { n /= 1000; i++; }
-  return `${n.toLocaleString(LOCALE, { minimumFractionDigits: i ? 1 : 0, maximumFractionDigits: 1 })}\u00a0${units[i]}`;
-}
 const formatDate = (iso) => new Date(iso).toLocaleString(LOCALE, { dateStyle: 'medium', timeStyle: 'short' });
-
-function showProblem(err) {
-  $('problem').textContent = err ? err.message : '';
-  $('problem').hidden = !err;
-}
 
 async function copy(text) {
   try {
@@ -96,7 +41,7 @@ function confirmDelete(title, text, action) {
 
 // --- Lists -----------------------------------------------------------------
 
-const shareUrl = (share) => `${data.baseUrl || location.origin}/s/${share.id}`;
+const linkUrl = (path) => `${data.baseUrl || location.origin}${path}`;
 
 async function refresh() {
   data = await api('GET', '/api/state');
@@ -107,11 +52,11 @@ function render() {
   const known = new Set(data.files.filter((f) => !f.missing).map((f) => f.id));
   for (const id of selected) if (!known.has(id)) selected.delete(id);
 
-  $('limit').hidden = !data.maxFileSize;
-  $('limit').textContent = t('Up to {size} per file', { size: formatSize(data.maxFileSize) });
   renderFiles();
   $('shares').replaceChildren(...data.shares.map(shareRow));
   $('shares-empty').hidden = data.shares.length > 0;
+  $('receive').replaceChildren(...data.uploadLinks.map(uploadLinkRow));
+  $('receive-empty').hidden = data.uploadLinks.length > 0;
   renderSelection();
 }
 
@@ -164,14 +109,17 @@ function fileRow(file) {
     if (box.checked) selected.add(file.id); else selected.delete(file.id);
     renderSelection();
   });
-  const meta = file.missing ? t('Missing from the upload folder')
-    : `${formatSize(file.size)} · ${formatDate(file.createdAt)}${file.public ? ` · ${t('public')}` : ''}`;
+  const meta = [
+    ...(file.missing ? [t('Missing from the upload folder')] : [formatSize(file.size), formatDate(file.createdAt), file.public && t('public')]),
+    file.linkId && (file.linkTitle ? t('received via “{title}”', { title: file.linkTitle }) : t('received via upload link')),
+    file.diskName !== file.name && t('stored as {name}', { name: file.diskName }),
+  ].filter(Boolean).join(' · ');
   const publish = button(file.public ? t('Unpublish') : t('Publish'), () => run(() => api('PUT', `/api/files/${file.id}`, { public: !file.public })),
     file.public ? t('Remove {name} from the start page', { name: file.name }) : t('Show {name} on the start page', { name: file.name }));
   publish.title = file.public ? t('Remove from the start page') : t('Show to everyone on the start page');
   const label = el('label', { className: 'main', htmlFor: box.id },
     el('span', { className: 'name', textContent: file.name }),
-    el('span', { className: 'meta', textContent: file.diskName === file.name ? meta : `${meta} · ${t('stored as {name}', { name: file.diskName })}` }));
+    el('span', { className: 'meta', textContent: meta }));
   const remove = button(t('Delete'), async () => {
     const links = data.shares.filter((s) => s.fileIds.includes(file.id)).length;
     const text = [t('“{name}” will be permanently deleted from the server.', { name: file.name })];
@@ -186,21 +134,36 @@ function shareRow(share) {
   const name = share.title || (files.length === 1 ? files[0].name : t('{names} and {n} more', { names: files[0]?.name, n: files.length - 1 }));
   const meta = [
     count(files.length, '{n} file', '{n} files'),
-    share.expired ? t('expired') : share.expiresAt ? t('until {date}', { date: formatDate(share.expiresAt) }) : t('never expires'),
+    expiryText(share),
     share.hasPassword && t('with password'),
     count(share.downloads, '{n} download', '{n} downloads'),
   ].filter(Boolean).join(' · ');
+  return linkRow(name, meta, `/s/${share.id}`, share.expired, t('The link to “{name}” will stop working. The files are kept.', { name }), `/api/shares/${share.id}`);
+}
+
+function uploadLinkRow(link) {
+  const name = link.title || t('Upload link');
+  const meta = [
+    link.maxFiles ? t('{n} of {max} files received', { n: link.received, max: link.maxFiles }) : count(link.received, '{n} file received', '{n} files received'),
+    link.maxFileSize && t('up to {size} each', { size: formatSize(link.maxFileSize) }),
+    expiryText(link),
+    link.hasPassword && t('with password'),
+  ].filter(Boolean).join(' · ');
+  return linkRow(name, meta, `/u/${link.id}`, link.expired, t('Nobody can send files through “{name}” any more. The files that have arrived are kept.', { name }), `/api/upload-links/${link.id}`);
+}
+
+const expiryText = (link) => (link.expired ? t('expired') : link.expiresAt ? t('until {date}', { date: formatDate(link.expiresAt) }) : t('never expires'));
+
+function linkRow(name, meta, path, expired, warning, apiPath) {
   const buttons = el('div', { className: 'buttons' });
-  if (!share.expired) {
-    const copyButton = button(t('Copy'), () => copyWithFeedback(copyButton, shareUrl(share)), t('Copy the link to {name}', { name }));
-    buttons.append(copyButton, button(t('Open'), () => window.open(`/s/${share.id}`, '_blank', 'noopener'), t('Open the link to {name}', { name })));
+  if (!expired) {
+    const copyButton = button(t('Copy'), () => copyWithFeedback(copyButton, linkUrl(path)), t('Copy the link to {name}', { name }));
+    buttons.append(copyButton, button(t('Open'), () => window.open(path, '_blank', 'noopener'), t('Open the link to {name}', { name })));
   }
   buttons.append(button(t('Delete'), async () => {
-    if (await confirmDelete(t('Delete link?'), t('The link to “{name}” will stop working. The files are kept.', { name }), t('Delete link'))) {
-      await run(() => api('DELETE', `/api/shares/${share.id}`));
-    }
+    if (await confirmDelete(t('Delete link?'), warning, t('Delete link'))) await run(() => api('DELETE', apiPath));
   }, t('Delete the link to {name}', { name })));
-  return el('li', { className: share.expired ? 'off' : '' },
+  return el('li', { className: expired ? 'off' : '' },
     el('div', { className: 'main' }, el('span', { className: 'name', textContent: name }), el('span', { className: 'meta', textContent: meta })), buttons);
 }
 
@@ -216,209 +179,18 @@ async function run(action) {
 
 // --- Uploads ---------------------------------------------------------------
 
-const queue = [];
-let uploading = false;
-
-function enqueue(files) {
-  for (const file of files) {
-    const job = { file, cancelled: false, xhr: null };
-    job.bar = el('progress', { max: 1, value: 0 });
-    job.bar.setAttribute('aria-label', t('Upload of {name}', { name: file.name }));
-    job.meta = el('span', { className: 'meta', textContent: t('Waiting') });
-    job.button = button(t('Cancel'), () => cancel(job), t('Cancel the upload of {name}', { name: file.name }));
-    job.row = el('li', {}, el('div', { className: 'main' }, el('span', { className: 'name', textContent: file.name }), job.meta, job.bar), job.button);
-    $('uploads').append(job.row);
-    queue.push(job);
-  }
-  work();
-}
-
-function cancel(job) {
-  job.cancelled = true;
-  job.xhr?.abort();
-  job.row.remove();
-}
-
-async function work() {
-  if (uploading) return;
-  uploading = true;
-  while (queue.length) {
-    const job = queue.shift();
-    if (job.cancelled) continue;
-    try {
-      const file = await upload(job);
-      if (file) {
-        selected.add(file.id);
-        job.row.remove();
-        await refresh();
-      }
-    } catch (err) {
-      job.bar.remove();
-      job.meta.textContent = err.message;
-      job.meta.className = 'meta error';
-      job.button.textContent = t('Dismiss');
-      job.button.removeAttribute('aria-label');
-    }
-  }
-  uploading = false;
-}
-
-async function upload(job) {
-  const { file } = job;
-  const { id } = await api('POST', '/api/uploads', { name: file.name, size: file.size });
-  const path = `/api/uploads/${id}`;
-  const discard = () => retry(() => api('DELETE', path)).catch(() => {});
-  try {
-    let offset = 0;
-    let failures = 0;
-    while (offset < file.size && !job.cancelled) {
-      try {
-        const start = offset;
-        const res = await sendChunk(job, `${path}?offset=${start}`, file.slice(start, start + CHUNK), (sent) => progress(job, start + sent));
-        offset = res.offset;
-        failures = 0;
-      } catch (err) {
-        if (job.cancelled) break;
-        const temporary = !err.status || err.status === 409 || err.status === 400 || (err.status >= 502 && err.status <= 504);
-        if (!temporary || ++failures > 8) throw err;
-        job.meta.textContent = t('Connection lost, trying again …');
-        await sleep(Math.min(1000 * 2 ** (failures - 1), 15000));
-        try {
-          offset = (await api('GET', path)).offset;
-        } catch (statusError) {
-          if (statusError.status === 404) throw statusError;
-        }
-      }
-    }
-    if (job.cancelled) {
-      discard();
-      return null;
-    }
-    job.meta.textContent = t('Saving');
-    return await api('POST', `${path}/complete`);
-  } catch (err) {
-    discard();
-    throw err;
-  }
-}
-
-function progress(job, sent) {
-  job.bar.value = sent / job.file.size;
-  job.meta.textContent = t('{sent} of {total}', { sent: formatSize(sent), total: formatSize(job.file.size) });
-}
-
-// XMLHttpRequest, because fetch cannot report upload progress.
-function sendChunk(job, url, blob, onprogress) {
-  return new Promise((resolve, reject) => {
-    const xhr = new XMLHttpRequest();
-    job.xhr = xhr;
-    xhr.open('PUT', url);
-    xhr.setRequestHeader('X-EagleShare', '1');
-    xhr.upload.onprogress = (e) => onprogress(e.loaded);
-    xhr.onload = () => {
-      let body = null;
-      try { body = JSON.parse(xhr.responseText); } catch { /* an error page of a proxy */ }
-      try { resolve(checkStatus(xhr.status, body)); } catch (err) { reject(err); }
-    };
-    xhr.onerror = xhr.onabort = () => reject(new Error(t('The connection was lost or the file cannot be read.')));
-    xhr.send(blob);
-  });
-}
-
-const sleep = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
-
-// An aborted chunk may keep the upload busy on the server for a moment.
-async function retry(action) {
-  for (let i = 0; ; i++) {
-    try { return await action(); } catch (err) {
-      if (err.status !== 409 || i >= 4) throw err;
-      await sleep(500);
-    }
-  }
-}
-
-$('picker').addEventListener('change', () => {
-  enqueue($('picker').files);
-  $('picker').value = '';
-});
-addEventListener('dragover', (e) => {
-  if (![...e.dataTransfer.types].includes('Files')) return;
-  e.preventDefault();
-  $('drop').classList.add('over');
-});
-addEventListener('dragleave', (e) => { if (!e.relatedTarget) $('drop').classList.remove('over'); });
-addEventListener('drop', (e) => {
-  if (![...e.dataTransfer.types].includes('Files')) return;
-  e.preventDefault();
-  $('drop').classList.remove('over');
-  const items = [...e.dataTransfer.items].filter((i) => i.kind === 'file');
-  const folders = items.filter((i) => i.webkitGetAsEntry?.()?.isDirectory);
-  showProblem(folders.length ? new Error(t('Folders cannot be uploaded. Select the files inside or pack the folder first.')) : null);
-  enqueue(items.filter((i) => !folders.includes(i)).map((i) => i.getAsFile()).filter(Boolean));
-});
-addEventListener('beforeunload', (e) => { if (uploading) e.preventDefault(); });
+receiver = {
+  path: '/api/uploads',
+  async onDone(job, file) {
+    selected.add(file.id);
+    job.row.remove();
+    await refresh();
+  },
+};
 
 // --- Creating links --------------------------------------------------------
 
-const form = $('share-form');
-
-$('selection-clear').addEventListener('click', () => { selected.clear(); render(); });
-$('selection-share').addEventListener('click', () => {
-  form.reset();
-  form.hidden = false;
-  $('share-result').hidden = true;
-  $('custom-expiry').hidden = true;
-  form.querySelector('.error').hidden = true;
-  const names = data.files.filter((f) => selected.has(f.id)).map((f) => f.name);
-  $('share-files').textContent = names.length > 3 ? t('{names} and {n} more', { names: names.slice(0, 2).join(', '), n: names.length - 2 }) : names.join(', ');
-  $('share-dialog').showModal();
-});
 for (const b of document.querySelectorAll('[data-close]')) b.addEventListener('click', () => b.closest('dialog').close());
-
-form.expiry.addEventListener('change', () => {
-  const custom = form.expiry.value === 'custom';
-  $('custom-expiry').hidden = !custom;
-  form.date.required = custom;
-});
-
-form.addEventListener('submit', async (e) => {
-  e.preventDefault();
-  const error = form.querySelector('.error');
-  const submit = form.querySelector('.primary');
-  let expiresAt = null;
-  if (form.expiry.value === 'custom') expiresAt = new Date(form.date.value).toISOString();
-  else if (form.expiry.value) expiresAt = new Date(Date.now() + form.expiry.value * 86400000).toISOString();
-  submit.disabled = true;
-  error.hidden = true;
-  try {
-    const share = await api('POST', '/api/shares', {
-      title: form.title.value, password: form.password.value, expiresAt, fileIds: [...selected],
-    });
-    selected.clear();
-    await refresh();
-    const url = shareUrl(share);
-    $('share-url').value = url;
-    const local = ['localhost', '127.0.0.1', '[::1]'].includes(new URL(url).hostname);
-    const hints = [];
-    if (local) hints.push(t('This link only works on this computer. Set BASE_URL to the address at which others can reach the server.'));
-    if (share.hasPassword) hints.push(t('The password is not part of the link. It is best to send it another way.'));
-    $('share-hint').textContent = hints.join(' ');
-    $('share-hint').hidden = hints.length === 0;
-    form.hidden = true;
-    $('share-result').hidden = false;
-    $('share-copy').focus();
-  } catch (err) {
-    error.textContent = err.message;
-    error.hidden = false;
-  }
-  submit.disabled = false;
-});
-$('share-copy').addEventListener('click', () => copyWithFeedback($('share-copy'), $('share-url').value));
-$('share-url').addEventListener('focus', () => $('share-url').select());
-
-// --- Folders ---------------------------------------------------------------
-
-$('filter').addEventListener('input', renderFiles);
 
 // Runs the action of a dialog and closes it, or shows there what went wrong.
 async function submitDialog(dialogForm, action) {
@@ -436,6 +208,84 @@ async function submitDialog(dialogForm, action) {
   }
   submit.disabled = false;
 }
+
+// Opens a dialog with the fields that both kinds of links have.
+function openLinkForm(form) {
+  form.reset();
+  updateExpiry(form);
+  form.querySelector('.error').hidden = true;
+  form.closest('dialog').showModal();
+}
+
+function updateExpiry(form) {
+  const custom = form.expiry.value === 'custom';
+  form.querySelector('.custom-expiry').hidden = !custom;
+  form.date.required = custom;
+}
+
+function linkOptions(form) {
+  let expiresAt = null;
+  if (form.expiry.value === 'custom') expiresAt = new Date(form.date.value).toISOString();
+  else if (form.expiry.value) expiresAt = new Date(Date.now() + form.expiry.value * 86400000).toISOString();
+  return { title: form.title.value, password: form.password.value, expiresAt };
+}
+
+function showResult(link, path) {
+  const url = linkUrl(path);
+  $('result-url').value = url;
+  const hints = [];
+  if (['localhost', '127.0.0.1', '[::1]'].includes(new URL(url).hostname)) hints.push(t('This link only works on this computer. Set BASE_URL to the address at which others can reach the server.'));
+  if (link.hasPassword) hints.push(t('The password is not part of the link. It is best to send it another way.'));
+  $('result-hint').textContent = hints.join(' ');
+  $('result-hint').hidden = hints.length === 0;
+  $('result-dialog').showModal();
+  $('result-copy').focus();
+}
+$('result-copy').addEventListener('click', () => copyWithFeedback($('result-copy'), $('result-url').value));
+$('result-url').addEventListener('focus', () => $('result-url').select());
+
+const shareForm = $('share-form');
+const receiveForm = $('receive-form');
+for (const form of [shareForm, receiveForm]) form.expiry.addEventListener('change', () => updateExpiry(form));
+
+$('selection-clear').addEventListener('click', () => { selected.clear(); render(); });
+$('selection-share').addEventListener('click', () => {
+  const names = data.files.filter((f) => selected.has(f.id)).map((f) => f.name);
+  $('share-files').textContent = names.length > 3 ? t('{names} and {n} more', { names: names.slice(0, 2).join(', '), n: names.length - 2 }) : names.join(', ');
+  openLinkForm(shareForm);
+});
+shareForm.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  let share;
+  await submitDialog(shareForm, async () => {
+    share = await api('POST', '/api/shares', { ...linkOptions(shareForm), fileIds: [...selected] });
+    selected.clear();
+  });
+  if (share) showResult(share, `/s/${share.id}`);
+});
+
+$('receive-new').addEventListener('click', () => openLinkForm(receiveForm));
+receiveForm.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  let link;
+  await submitDialog(receiveForm, async () => {
+    link = await api('POST', '/api/upload-links', {
+      ...linkOptions(receiveForm),
+      maxFileSize: Math.round(receiveForm.size.value * receiveForm.unit.value),
+      maxFiles: Number(receiveForm.number.value),
+    });
+  });
+  if (link) showResult(link, `/u/${link.id}`);
+});
+
+// Files may have arrived while the page was in the background.
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) refresh().catch(() => {});
+});
+
+// --- Folders ---------------------------------------------------------------
+
+$('filter').addEventListener('input', renderFiles);
 
 const nameForm = $('name-form');
 let saveFolderName;

@@ -1,0 +1,100 @@
+package main
+
+import (
+	"errors"
+	"log"
+	"net/http"
+	"strings"
+	"time"
+	"unicode/utf8"
+)
+
+// What download links and upload links have in common.
+
+const (
+	maxTitle        = 120
+	maxLinkPassword = 256
+)
+
+type linkOptions struct {
+	Title     string     `json:"title"`
+	Password  string     `json:"password"`
+	ExpiresAt *time.Time `json:"expiresAt"`
+}
+
+// prepare checks the options and returns the hash of the password, which is
+// empty without one. It reports false after it has answered with an error.
+func (o *linkOptions) prepare(w http.ResponseWriter, r *http.Request) (hash string, ok bool) {
+	o.Title = strings.TrimSpace(o.Title)
+	switch {
+	case utf8.RuneCountInString(o.Title) > maxTitle:
+		writeError(w, http.StatusBadRequest, "The title is too long.")
+		return "", false
+	case len(o.Password) > maxLinkPassword:
+		writeError(w, http.StatusBadRequest, "The password is too long.")
+		return "", false
+	case o.ExpiresAt != nil && !o.ExpiresAt.After(time.Now()):
+		writeError(w, http.StatusBadRequest, "The expiry date must be in the future.")
+		return "", false
+	case o.Password == "":
+		return "", true
+	}
+	hash, err := hashPassword(r.Context(), o.Password)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "The password could not be saved.")
+		return "", false
+	}
+	return hash, true
+}
+
+// gate is the password check in front of a link.
+type gate struct {
+	ID     string
+	Hash   string // empty: no password
+	Path   string // address of the page behind it
+	Upload bool
+}
+
+type gatePage struct {
+	Path   string
+	Upload bool
+	Error  string
+}
+
+func (a *app) renderGate(w http.ResponseWriter, r *http.Request, status int, g gate, message string) {
+	a.render(w, r, status, "password.html", gatePage{Path: g.Path, Upload: g.Upload, Error: message})
+}
+
+// unlock handles the password form and leads back to the page.
+func (a *app) unlock(w http.ResponseWriter, r *http.Request, g gate) {
+	if g.Hash != "" {
+		key := a.clientKey(r) + " " + g.ID
+		if !a.shareLimit.allow(key) {
+			w.Header().Set("Retry-After", "300")
+			a.renderGate(w, r, http.StatusTooManyRequests, g, "Too many attempts. Please try again in 5 minutes.")
+			return
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, 8<<10)
+		password := r.PostFormValue("password")
+		valid := false
+		if password != "" && len(password) <= maxLinkPassword {
+			var err error
+			if valid, err = verifyPassword(r.Context(), g.Hash, password); err != nil {
+				if errors.Is(err, errBusy) {
+					w.Header().Set("Retry-After", "5")
+					a.renderGate(w, r, http.StatusServiceUnavailable, g, "The server is busy right now. Please try again in a moment.")
+					return
+				}
+				log.Printf("Password check: %v", err)
+			}
+		}
+		if !valid {
+			a.renderGate(w, r, http.StatusUnauthorized, g, "Wrong password.")
+			return
+		}
+		a.shareLimit.clear(key)
+		token := a.unlockToken(g, time.Now().Add(unlockLifetime).Unix())
+		a.setCookie(w, r, "eagleshare_unlock", token, g.Path, http.SameSiteLaxMode, unlockLifetime)
+	}
+	http.Redirect(w, r, g.Path, http.StatusSeeOther)
+}

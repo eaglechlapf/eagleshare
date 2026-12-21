@@ -9,55 +9,33 @@ import (
 	"net/http"
 	"strings"
 	"time"
-	"unicode/utf8"
 )
 
-const (
-	maxTitle         = 120
-	maxSharePassword = 256
-	downloadIdle     = 2 * time.Minute
-)
+const downloadIdle = 2 * time.Minute
 
 func (a *app) handleShareCreate(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Title     string     `json:"title"`
-		FileIDs   []string   `json:"fileIds"`
-		Password  string     `json:"password"`
-		ExpiresAt *time.Time `json:"expiresAt"`
+		linkOptions
+		FileIDs []string `json:"fileIds"`
 	}
-	if !readJSON(w, r, &in) {
+	if !readJSON(w, r, listBody, &in) {
 		return
 	}
-	in.Title = strings.TrimSpace(in.Title)
-	switch {
-	case len(in.FileIDs) == 0:
+	if len(in.FileIDs) == 0 {
 		writeError(w, http.StatusBadRequest, "Please select at least one file.")
 		return
-	case utf8.RuneCountInString(in.Title) > maxTitle:
-		writeError(w, http.StatusBadRequest, "The title is too long.")
-		return
-	case len(in.Password) > maxSharePassword:
-		writeError(w, http.StatusBadRequest, "The password is too long.")
-		return
-	case in.ExpiresAt != nil && !in.ExpiresAt.After(time.Now()):
-		writeError(w, http.StatusBadRequest, "The expiry date must be in the future.")
+	}
+	hash, ok := in.prepare(w, r)
+	if !ok {
 		return
 	}
-	sh := share{ID: randomID(), Title: in.Title, CreatedAt: time.Now().UTC(), ExpiresAt: in.ExpiresAt}
+	sh := share{ID: randomID(), Title: in.Title, PasswordHash: hash, CreatedAt: time.Now().UTC(), ExpiresAt: in.ExpiresAt}
 	seen := map[string]bool{}
 	for _, id := range in.FileIDs {
 		if !seen[id] {
 			seen[id] = true
 			sh.FileIDs = append(sh.FileIDs, id)
 		}
-	}
-	if in.Password != "" {
-		hash, err := hashPassword(r.Context(), in.Password)
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, "The password could not be saved.")
-			return
-		}
-		sh.PasswordHash = hash
 	}
 	err := a.store.update(func(s *state) error {
 		for _, id := range sh.FileIDs {
@@ -104,7 +82,6 @@ type sharePage struct {
 	Total     int64
 	Available int
 	ExpiresAt *time.Time
-	Error     string
 }
 
 // findShare answers the same for unknown and expired links, so nobody learns
@@ -128,9 +105,9 @@ func (a *app) handleSharePage(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !a.unlocked(r, sh) {
+	if !a.unlocked(r, sh.gate()) {
 		// Title and files stay hidden until the password is right.
-		a.render(w, r, http.StatusOK, "password.html", sharePage{ID: sh.ID})
+		a.renderGate(w, r, http.StatusOK, sh.gate(), "")
 		return
 	}
 	page := sharePage{ID: sh.ID, Title: sh.Title, ExpiresAt: sh.ExpiresAt}
@@ -148,46 +125,17 @@ func (a *app) handleSharePage(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *app) handleShareUnlock(w http.ResponseWriter, r *http.Request) {
-	_, sh, ok := a.findShare(w, r)
-	if !ok {
-		return
+	if _, sh, ok := a.findShare(w, r); ok {
+		a.unlock(w, r, sh.gate())
 	}
-	if sh.PasswordHash != "" {
-		key := a.clientKey(r) + " " + sh.ID
-		if !a.shareLimit.allow(key) {
-			w.Header().Set("Retry-After", "300")
-			a.render(w, r, http.StatusTooManyRequests, "password.html", sharePage{ID: sh.ID, Error: "Too many attempts. Please try again in 5 minutes."})
-			return
-		}
-		r.Body = http.MaxBytesReader(w, r.Body, 8<<10)
-		password := r.PostFormValue("password")
-		valid := false
-		if password != "" && len(password) <= maxSharePassword {
-			var err error
-			if valid, err = verifyPassword(r.Context(), sh.PasswordHash, password); err != nil {
-				if errors.Is(err, errBusy) {
-					w.Header().Set("Retry-After", "5")
-					a.render(w, r, http.StatusServiceUnavailable, "password.html", sharePage{ID: sh.ID, Error: "The server is busy right now. Please try again in a moment."})
-					return
-				}
-				log.Printf("Password check: %v", err)
-			}
-		}
-		if !valid {
-			a.render(w, r, http.StatusUnauthorized, "password.html", sharePage{ID: sh.ID, Error: "Wrong password."})
-			return
-		}
-		a.shareLimit.clear(key)
-		token := a.unlockToken(sh, time.Now().Add(unlockLifetime).Unix())
-		a.setCookie(w, r, "eagleshare_unlock", token, "/s/"+sh.ID, http.SameSiteLaxMode, unlockLifetime)
-	}
-	http.Redirect(w, r, "/s/"+sh.ID, http.StatusSeeOther)
 }
+
+func (s share) gate() gate { return gate{ID: s.ID, Hash: s.PasswordHash, Path: "/s/" + s.ID} }
 
 // openShare is findShare for downloads: a locked share leads to its page.
 func (a *app) openShare(w http.ResponseWriter, r *http.Request) (*state, share, bool) {
 	s, sh, ok := a.findShare(w, r)
-	if ok && !a.unlocked(r, sh) {
+	if ok && !a.unlocked(r, sh.gate()) {
 		http.Redirect(w, r, "/s/"+sh.ID, http.StatusSeeOther)
 		return nil, share{}, false
 	}
