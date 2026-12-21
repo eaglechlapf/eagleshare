@@ -22,6 +22,7 @@ services:
   init:
     <<: *hardening
     build: .
+    pull_policy: build # every start uses the current source, also in Portainer
     command: ["init"]
     user: "0:0"
     cap_add: [CHOWN]

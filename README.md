@@ -36,6 +36,26 @@ Die Startseite liegt auf <http://localhost:28200>, die Verwaltung auf <http://lo
 
 Nach einer Änderung an der `.env` genügt `docker compose up -d`. Für ein Update: `git pull` und danach `docker compose up -d --build`.
 
+## Mit Portainer starten
+
+Portainer holt den Code aus diesem Repository und baut das Image selbst. Die `.env` brauchst du dafür nicht. Getestet mit Portainer CE 2.45.
+
+1. **Stacks > Add stack** öffnen, als Namen `eagleshare` eintragen und **Repository** wählen.
+2. Als Repository `https://github.com/eaglechlapf/eagleshare` angeben. In neueren Versionen geht das über **Create new source**.
+3. **Repository reference**: `refs/heads/main`
+4. **Compose path**: `compose.yaml` (vorgegeben ist `docker-compose.yml`)
+5. Unter **Environment variables** mindestens `ADMIN_PASSWORD` und `UPLOAD_PATH` anlegen, ohne Anführungszeichen. Alle weiteren stehen unter [Einstellungen](#einstellungen).
+6. **Deploy the stack** wählen. Der erste Start dauert etwas länger, weil das Image gebaut wird.
+
+Darauf kommt es an:
+
+- `UPLOAD_PATH` muss ein vollständiger Pfad auf dem Docker-Host sein, zum Beispiel `/srv/eagleshare`. Ein Pfad wie `./uploads` würde im Portainer-Container gesucht.
+- Unter Windows mit Docker Desktop probierst du zuerst `D:\Freigaben`. Meldet Portainer einen ungültigen Pfad, nimm `/run/desktop/mnt/host/d/Freigaben`.
+- Ein `$` im Passwort musst du als `$$` schreiben, sonst kommt es verändert an.
+- Der Container `eagleshare-init-1` steht danach auf „exited - code 0“. Das ist richtig so, er wird nur beim Start gebraucht.
+
+Für ein Update öffnest du den Stack und wählst **Pull and redeploy**. Deine Dateien und Links bleiben erhalten.
+
 ## Einstellungen
 
 | Variable | Standard | Bedeutung |
@@ -98,7 +118,7 @@ location / {
 
 ## Sichern
 
-Zu einer Sicherung gehören der Ordner `UPLOAD_PATH` und das Docker-Volume `eagleshare_config` mit den Links und Einstellungen. `docker compose down -v` löscht dieses Volume und damit alle Links.
+Zu einer Sicherung gehören der Ordner `UPLOAD_PATH` und das Docker-Volume `eagleshare_config` (in Portainer: Name des Stacks und `_config`) mit den Links und Einstellungen. `docker compose down -v` löscht dieses Volume und damit alle Links.
 
 ## Entwickeln
 
