@@ -1,0 +1,14 @@
+{{template "head"}}<title>EagleShare</title>
+</head>
+<body class="centered">
+<header class="top">{{template "brand"}}<div class="actions">{{template "theme"}}<a class="button quiet" href="/admin">Anmelden</a></div></header>
+<main class="share">
+  {{if .}}<h1>Öffentliche Dateien</h1>
+  <ul class="files">
+    {{range .}}<li><a class="file" href="/public/{{.ID}}" download><span class="name">{{.Name}}</span><span class="meta">{{size .Size}}</span>{{template "download-icon"}}</a></li>{{end}}
+  </ul>
+  {{else}}<h1>Hier ist gerade nichts öffentlich</h1>
+  <p class="lead">Hast du einen Link bekommen? Dann öffne ihn direkt, um zu deinen Dateien zu kommen.</p>{{end}}
+</main>
+</body>
+</html>

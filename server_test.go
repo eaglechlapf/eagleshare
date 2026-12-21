@@ -1,0 +1,413 @@
+package main
+
+import (
+	"archive/zip"
+	"bytes"
+	"encoding/json"
+	"io"
+	"net"
+	"net/http"
+	"net/http/cookiejar"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+)
+
+const testPassword = "correct horse battery"
+
+type client struct {
+	t *testing.T
+	*http.Client
+	base string
+}
+
+func newTestApp(t *testing.T) (*app, *client) {
+	t.Helper()
+	cfg := config{UploadDir: t.TempDir(), ConfigDir: t.TempDir(), AdminPassword: testPassword}
+	st, err := openStore(filepath.Join(cfg.ConfigDir, "eagleshare.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := newApp(cfg, st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(a.handler())
+	t.Cleanup(srv.Close)
+	return a, newClient(t, srv.URL)
+}
+
+func newClient(t *testing.T, base string) *client {
+	jar, _ := cookiejar.New(nil)
+	return &client{t, &http.Client{Jar: jar}, base}
+}
+
+func (c *client) do(method, path string, body io.Reader, header ...string) (int, []byte, http.Header) {
+	c.t.Helper()
+	req, _ := http.NewRequest(method, c.base+path, body)
+	for i := 0; i < len(header); i += 2 {
+		req.Header.Set(header[i], header[i+1])
+	}
+	res, err := c.Do(req)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	defer res.Body.Close()
+	b, _ := io.ReadAll(res.Body)
+	return res.StatusCode, b, res.Header
+}
+
+func (c *client) api(want int, method, path string, in, out any) {
+	c.t.Helper()
+	var body io.Reader
+	if s, ok := in.(string); ok {
+		body = strings.NewReader(s)
+	} else if in != nil {
+		b, _ := json.Marshal(in)
+		body = bytes.NewReader(b)
+	}
+	status, b, _ := c.do(method, path, body, "X-EagleShare", "1")
+	if status != want {
+		c.t.Fatalf("%s %s: status %d, want %d: %s", method, path, status, want, b)
+	}
+	if out != nil {
+		if err := json.Unmarshal(b, out); err != nil {
+			c.t.Fatal(err)
+		}
+	}
+}
+
+func (c *client) login() {
+	c.t.Helper()
+	c.api(204, "POST", "/api/login", map[string]string{"password": testPassword}, nil)
+}
+
+func (c *client) upload(name, content string) fileView {
+	c.t.Helper()
+	var up struct{ ID string }
+	c.api(201, "POST", "/api/uploads", map[string]any{"name": name, "size": len(content)}, &up)
+	half := len(content) / 2
+	if half > 0 {
+		c.api(200, "PUT", "/api/uploads/"+up.ID+"?offset=0", content[:half], nil)
+	}
+	if len(content) > 0 {
+		c.api(200, "PUT", "/api/uploads/"+up.ID+"?offset="+strconv.Itoa(half), content[half:], nil)
+	}
+	var f fileView
+	c.api(201, "POST", "/api/uploads/"+up.ID+"/complete", nil, &f)
+	return f
+}
+
+func TestAdminNeedsLoginAndHeader(t *testing.T) {
+	_, c := newTestApp(t)
+	for _, req := range [][2]string{
+		{"GET", "/api/state"}, {"POST", "/api/uploads"}, {"PUT", "/api/uploads/x"}, {"GET", "/api/uploads/x"}, {"DELETE", "/api/uploads/x"},
+		{"POST", "/api/uploads/x/complete"}, {"PUT", "/api/files/x"}, {"DELETE", "/api/files/x"}, {"POST", "/api/shares"}, {"DELETE", "/api/shares/x"}, {"POST", "/api/logout"},
+	} {
+		c.api(401, req[0], req[1], nil, nil)
+	}
+	c.api(401, "POST", "/api/login", map[string]string{"password": "wrong"}, nil)
+	c.login()
+	c.api(200, "GET", "/api/state", nil, nil)
+	if status, _, _ := c.do("GET", "/api/state", nil); status != 403 {
+		t.Errorf("without the header: %d, want 403", status)
+	}
+	u, _ := url.Parse(c.base)
+	cookies := c.Jar.Cookies(u)
+	c.api(204, "POST", "/api/logout", nil, nil)
+	c.Jar.SetCookies(u, cookies)
+	c.api(401, "GET", "/api/state", nil, nil) // the old cookie is dead
+}
+
+func TestLoginIsRateLimited(t *testing.T) {
+	_, c := newTestApp(t)
+	for range 10 {
+		c.api(401, "POST", "/api/login", map[string]string{"password": "wrong"}, nil)
+	}
+	c.api(429, "POST", "/api/login", map[string]string{"password": testPassword}, nil)
+}
+
+func TestKnownBrowserIsNotLockedOut(t *testing.T) {
+	_, c := newTestApp(t)
+	c.login()
+	stranger := newClient(t, c.base)
+	for range 11 {
+		stranger.do("POST", "/api/login", strings.NewReader(`{"password":"wrong"}`), "X-EagleShare", "1")
+	}
+	stranger.api(429, "POST", "/api/login", map[string]string{"password": testPassword}, nil)
+	c.login()
+	// A made-up device cookie does not get its own attempts.
+	stranger.api(429, "POST", "/api/login", map[string]string{"password": testPassword}, nil)
+	status, _, _ := stranger.do("POST", "/api/login", strings.NewReader("{}"), "X-EagleShare", "1", "Cookie", deviceCookie+"=abc.def")
+	if status != 429 {
+		t.Errorf("forged device cookie: %d", status)
+	}
+	for range 10 {
+		c.api(401, "POST", "/api/login", map[string]string{"password": "wrong"}, nil)
+	}
+	c.api(429, "POST", "/api/login", map[string]string{"password": testPassword}, nil)
+}
+
+func TestFullLimiterStillAdmitsNewCallers(t *testing.T) {
+	l := newLimiter(2, time.Hour)
+	for range 3 {
+		l.allow("blocked")
+	}
+	for i := range maxLimiterKeys + 5 {
+		if !l.allow(strconv.Itoa(i)) {
+			t.Fatalf("caller %d refused", i)
+		}
+	}
+	if l.allow("blocked") {
+		t.Error("filling the table lifted a block")
+	}
+	if len(l.m) > maxLimiterKeys {
+		t.Errorf("%d keys", len(l.m))
+	}
+}
+
+func TestPublicFiles(t *testing.T) {
+	_, c := newTestApp(t)
+	c.login()
+	public, private := c.upload("offen.txt", "open"), c.upload("intern.txt", "private")
+	c.api(201, "POST", "/api/shares", map[string]any{"fileIds": []string{private.ID}}, nil)
+	guest := newClient(t, c.base)
+	if _, b, _ := guest.do("GET", "/", nil); strings.Contains(string(b), "offen.txt") {
+		t.Error("a new file is public by default")
+	}
+	c.api(204, "PUT", "/api/files/"+public.ID, map[string]bool{"public": true}, nil)
+	_, b, _ := guest.do("GET", "/", nil)
+	if s := string(b); !strings.Contains(s, "offen.txt") || strings.Contains(s, "intern.txt") {
+		t.Errorf("start page: %s", s)
+	}
+	if status, b, _ := guest.do("GET", "/public/"+public.ID, nil); status != 200 || string(b) != "open" {
+		t.Errorf("public download: %d %q", status, b)
+	}
+	if status, _, _ := guest.do("GET", "/public/"+private.ID, nil); status != 404 {
+		t.Errorf("private file through /public: %d", status)
+	}
+	c.api(204, "PUT", "/api/files/"+public.ID, map[string]bool{"public": false}, nil)
+	if status, _, _ := guest.do("GET", "/public/"+public.ID, nil); status != 404 {
+		t.Errorf("hidden again: %d", status)
+	}
+}
+
+func TestStuckRequestsAreClosed(t *testing.T) {
+	a, _ := newTestApp(t)
+	srv := httptest.NewUnstartedServer(a.handler())
+	srv.Config.ReadTimeout = 300 * time.Millisecond
+	srv.Config.WriteTimeout = 300 * time.Millisecond
+	srv.Start()
+	defer srv.Close()
+	for _, request := range []string{"POST /api/login", "POST /s/x", "POST /", "GET /healthz"} {
+		conn, err := net.Dial("tcp", srv.Listener.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		io.WriteString(conn, request+" HTTP/1.1\r\nHost: x\r\nX-EagleShare: 1\r\nContent-Length: 100\r\n\r\n")
+		conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+		if _, err := io.ReadAll(conn); err != nil {
+			t.Errorf("%s: still open: %v", request, err)
+		}
+		conn.Close()
+	}
+}
+
+func TestUploadShareDownload(t *testing.T) {
+	a, c := newTestApp(t)
+	c.login()
+	f1 := c.upload("Bericht für Österreich.pdf", "hello world")
+	f2 := c.upload("Bericht für Österreich.pdf", "second")
+	empty := c.upload("leer.txt", "")
+	if f2.DiskName != "Bericht für Österreich (2).pdf" {
+		t.Errorf("disk name %q", f2.DiskName)
+	}
+	if b, _ := os.ReadFile(filepath.Join(a.cfg.UploadDir, f1.DiskName)); string(b) != "hello world" {
+		t.Errorf("on disk: %q", b)
+	}
+
+	var sh shareView
+	c.api(201, "POST", "/api/shares", map[string]any{"title": "<b>Titel</b>", "fileIds": []string{f1.ID, f2.ID, empty.ID}}, &sh)
+	guest := newClient(t, c.base)
+	status, page, _ := guest.do("GET", "/s/"+sh.ID, nil)
+	if status != 200 || !strings.Contains(string(page), "&lt;b&gt;Titel") || strings.Contains(string(page), "<b>Titel") {
+		t.Errorf("share page %d: %s", status, page)
+	}
+	status, body, h := guest.do("GET", "/s/"+sh.ID+"/file/"+f1.ID, nil)
+	if status != 200 || string(body) != "hello world" || !strings.HasPrefix(h.Get("Content-Disposition"), "attachment") || h.Get("Content-Type") != "application/octet-stream" {
+		t.Errorf("download %d %q %v", status, body, h)
+	}
+	if status, body, _ = guest.do("GET", "/s/"+sh.ID+"/file/"+f1.ID, nil, "Range", "bytes=6-"); status != 206 || string(body) != "world" {
+		t.Errorf("range %d %q", status, body)
+	}
+	_, body, _ = guest.do("GET", "/s/"+sh.ID+"/zip", nil)
+	z, err := zip.NewReader(bytes.NewReader(body), int64(len(body)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(z.File) != 3 || z.File[0].Name != f1.Name || z.File[1].Name != "Bericht für Österreich (2).pdf" {
+		t.Errorf("zip entries: %v, %v", z.File[0].Name, z.File[1].Name)
+	}
+	a.flushDownloads()
+	if got, _ := a.store.snapshot().share(sh.ID); got.Downloads != 2 {
+		t.Errorf("downloads %d, want 2", got.Downloads)
+	}
+
+	c.api(204, "DELETE", "/api/files/"+f1.ID, nil, nil)
+	if status, _, _ := guest.do("GET", "/s/"+sh.ID+"/file/"+f1.ID, nil); status != 404 {
+		t.Errorf("deleted file: %d", status)
+	}
+	if _, err := os.Stat(filepath.Join(a.cfg.UploadDir, f1.DiskName)); !os.IsNotExist(err) {
+		t.Error("deleted file is still on disk")
+	}
+	c.api(204, "DELETE", "/api/shares/"+sh.ID, nil, nil)
+	if status, _, _ := guest.do("GET", "/s/"+sh.ID, nil); status != 404 {
+		t.Errorf("deleted share: %d", status)
+	}
+
+	// Everything must survive a restart.
+	again, err := openStore(a.store.path)
+	if err != nil || len(again.snapshot().Files) != 2 {
+		t.Errorf("after restart: %v %v", again, err)
+	}
+}
+
+func TestShareOnlyGivesItsOwnFiles(t *testing.T) {
+	_, c := newTestApp(t)
+	c.login()
+	shared, private := c.upload("a.txt", "a"), c.upload("b.txt", "b")
+	var sh shareView
+	c.api(201, "POST", "/api/shares", map[string]any{"fileIds": []string{shared.ID}}, &sh)
+	if status, _, _ := newClient(t, c.base).do("GET", "/s/"+sh.ID+"/file/"+private.ID, nil); status != 404 {
+		t.Errorf("file outside the share: %d", status)
+	}
+}
+
+func TestSharePassword(t *testing.T) {
+	_, c := newTestApp(t)
+	c.login()
+	f := c.upload("geheim.txt", "secret")
+	var sh, other shareView
+	c.api(201, "POST", "/api/shares", map[string]any{"title": "Projekt X", "fileIds": []string{f.ID}, "password": "pässwort"}, &sh)
+	c.api(201, "POST", "/api/shares", map[string]any{"fileIds": []string{f.ID}, "password": "anderes"}, &other)
+	guest := newClient(t, c.base)
+	unlock := func(id, pw string) (int, string) {
+		status, b, _ := guest.do("POST", "/s/"+id, strings.NewReader(url.Values{"password": {pw}}.Encode()), "Content-Type", "application/x-www-form-urlencoded")
+		return status, string(b)
+	}
+	for _, path := range []string{"", "/zip", "/file/" + f.ID} {
+		_, b, h := guest.do("GET", "/s/"+sh.ID+path, nil)
+		if s := string(b); strings.Contains(s, "secret") || strings.Contains(s, "geheim.txt") || strings.Contains(s, "Projekt X") || h.Get("Content-Disposition") != "" {
+			t.Errorf("%q leaks without password: %s", path, s)
+		}
+	}
+	if status, _ := unlock(sh.ID, "falsch"); status != 401 {
+		t.Errorf("wrong password: %d", status)
+	}
+	if status, page := unlock(sh.ID, "pässwort"); status != 200 || !strings.Contains(page, "Projekt X") {
+		t.Errorf("right password: %d %s", status, page)
+	}
+	if _, b, _ := guest.do("GET", "/s/"+sh.ID+"/file/"+f.ID, nil); string(b) != "secret" {
+		t.Errorf("download after unlock: %q", b)
+	}
+	if _, b, _ := guest.do("GET", "/s/"+other.ID+"/file/"+f.ID, nil); string(b) == "secret" {
+		t.Error("the unlock also opened another share")
+	}
+	for range 10 {
+		unlock(other.ID, "falsch")
+	}
+	if status, _ := unlock(other.ID, "anderes"); status != 429 {
+		t.Errorf("after 10 wrong passwords: %d, want 429", status)
+	}
+}
+
+func TestShareExpires(t *testing.T) {
+	a, c := newTestApp(t)
+	c.login()
+	f := c.upload("a.txt", "a")
+	c.api(400, "POST", "/api/shares", map[string]any{"fileIds": []string{f.ID}, "expiresAt": time.Now().Add(-time.Minute)}, nil)
+	var sh shareView
+	c.api(201, "POST", "/api/shares", map[string]any{"fileIds": []string{f.ID}, "expiresAt": time.Now().Add(time.Hour)}, &sh)
+	if status, _, _ := c.do("GET", "/s/"+sh.ID, nil); status != 200 {
+		t.Errorf("before expiry: %d", status)
+	}
+	past := time.Now().Add(-time.Second)
+	a.store.update(func(s *state) error { s.Shares[0].ExpiresAt = &past; return nil })
+	for _, path := range []string{"", "/zip", "/file/" + f.ID} {
+		if status, _, _ := c.do("GET", "/s/"+sh.ID+path, nil); status != 404 {
+			t.Errorf("%q after expiry: %d", path, status)
+		}
+	}
+}
+
+func TestUploadChecks(t *testing.T) {
+	a, c := newTestApp(t)
+	c.login()
+	var up struct{ ID string }
+	c.api(201, "POST", "/api/uploads", map[string]any{"name": "a", "size": 4}, &up)
+	path := "/api/uploads/" + up.ID
+	c.api(409, "PUT", path+"?offset=2", "ab", nil)
+	c.api(200, "PUT", path+"?offset=0", "ab", nil)
+	c.api(409, "POST", path+"/complete", nil, nil)
+	c.api(413, "PUT", path+"?offset=2", "cdef", nil)
+	c.api(204, "DELETE", path, nil, nil)
+	c.api(404, "GET", path, nil, nil)
+	c.api(201, "POST", "/api/uploads", map[string]any{"name": "b", "size": 4}, nil)
+	a.dropStaleUploads(0)
+	if left, _ := os.ReadDir(filepath.Join(a.cfg.UploadDir, partsDir)); len(left) != 0 {
+		t.Errorf("leftovers: %v", left)
+	}
+}
+
+func TestSymlinkIsNotServed(t *testing.T) {
+	a, c := newTestApp(t)
+	c.login()
+	f := c.upload("a.txt", "a")
+	var sh shareView
+	c.api(201, "POST", "/api/shares", map[string]any{"fileIds": []string{f.ID}}, &sh)
+	path := filepath.Join(a.cfg.UploadDir, f.DiskName)
+	os.Remove(path)
+	os.Symlink(a.store.path, path)
+	if status, _, _ := c.do("GET", "/s/"+sh.ID+"/file/"+f.ID, nil); status != 404 {
+		t.Errorf("symlink: %d", status)
+	}
+}
+
+func TestCleanName(t *testing.T) {
+	for in, want := range map[string]string{
+		"foto.jpg": "foto.jpg", "../../etc/passwd": "passwd", `C:\Users\x\a.txt`: "a.txt", "..": "datei", "": "datei", "a/": "datei",
+		"a:b?.txt": "a_b_.txt", "con.txt": "_con.txt", "NUL": "_NUL", "console.log": "console.log", "ende. . ": "ende", "x\x00\ny": "xy",
+		"rechnung\u202Efdp.exe": "rechnungfdp.exe", ".env": ".env", partsDir: "_" + partsDir, "Grüße 🦅.txt": "Grüße 🦅.txt",
+	} {
+		if got := cleanName(in); got != want {
+			t.Errorf("cleanName(%q) = %q, want %q", in, got, want)
+		}
+	}
+	long := cleanName(strings.Repeat("ü", 300) + ".pdf")
+	if len(long) > maxNameBytes || !strings.HasSuffix(long, "ü.pdf") {
+		t.Errorf("long name: %q", long)
+	}
+}
+
+func TestClientKey(t *testing.T) {
+	r := httptest.NewRequest("GET", "/", nil)
+	r.RemoteAddr = "10.0.0.1:1234"
+	r.Header.Set("X-Forwarded-For", "6.6.6.6, 2001:db8:1:2:3::4")
+	if got := (&app{}).clientKey(r); got != "10.0.0.1" {
+		t.Errorf("untrusted: %s", got)
+	}
+	proxied := &app{cfg: config{TrustProxy: true}}
+	for header, want := range map[string]string{
+		"6.6.6.6, 2001:db8:1:2:3::4": "2001:db8:1:2::/64", "198.51.100.7:4711": "198.51.100.7", "[2001:db8::1]:80": "2001:db8::/64", "unsinn": "10.0.0.1",
+	} {
+		r.Header.Set("X-Forwarded-For", header)
+		if got := proxied.clientKey(r); got != want {
+			t.Errorf("trusted %q: %s, want %s", header, got, want)
+		}
+	}
+}

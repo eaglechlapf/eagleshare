@@ -1,0 +1,22 @@
+{{template "head"}}{{$one := eq (len .Files) 1}}<title>{{if .Title}}{{.Title}}{{else if $one}}{{(index .Files 0).Name}}{{else}}{{len .Files}} Dateien{{end}} – EagleShare</title>
+</head>
+<body class="centered">
+<header class="top">{{template "brand"}}{{template "theme"}}</header>
+<main class="share">
+  <h1>{{if .Title}}{{.Title}}{{else if $one}}{{(index .Files 0).Name}}{{else}}{{len .Files}} Dateien für dich{{end}}</h1>
+  <p class="lead">{{if not $one}}{{len .Files}} Dateien, {{end}}{{size .Total}}{{with .ExpiresAt}}<span class="nowrap"> · verfügbar bis {{date .}}</span>{{end}}</p>
+  {{if .Available}}
+  {{if $one}}<a class="button primary large" href="/s/{{.ID}}/file/{{(index .Files 0).ID}}" download>{{template "download-icon"}}Herunterladen</a>
+  {{else}}<a class="button primary large" href="/s/{{.ID}}/zip" download>{{template "download-icon"}}Alle als ZIP herunterladen</a>{{end}}
+  {{else}}<p class="error">{{if $one}}Diese Datei ist{{else}}Diese Dateien sind{{end}} zurzeit nicht verfügbar.</p>{{end}}
+  {{if or .Title (not $one)}}
+  <ul class="files">
+    {{range .Files}}<li>
+      {{if .Missing}}<div class="file"><span class="name">{{.Name}}</span><span class="meta">Nicht verfügbar</span></div>
+      {{else}}<a class="file" href="/s/{{$.ID}}/file/{{.ID}}" download><span class="name">{{.Name}}</span><span class="meta">{{size .Size}}</span>{{template "download-icon"}}</a>{{end}}
+    </li>{{end}}
+  </ul>
+  {{end}}
+</main>
+</body>
+</html>

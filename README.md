@@ -1,0 +1,105 @@
+# EagleShare
+
+Selbst gehosteter Dienst zum Teilen von Dateien. Du lädst Dateien im Browser hoch und verschickst einen Link. Wer den Link hat, lädt sie ohne Konto herunter.
+
+- Links mit einer oder mehreren Dateien, einzeln oder als ZIP
+- Passwort und Ablaufdatum pro Link, beides optional
+- Startseite mit Dateien, die du ausdrücklich veröffentlichst
+- Große Dateien: Der Upload läuft nach einem Verbindungsabbruch von selbst weiter
+- Heller und dunkler Modus, auch auf dem Handy
+- Die Dateien liegen unter ihrem normalen Namen in einem Ordner deiner Wahl
+
+## Starten
+
+Du brauchst [Docker](https://docs.docker.com/get-started/get-docker/) mit Compose. Docker Desktop bringt beides mit.
+
+1. Repository herunterladen und in den Ordner wechseln.
+2. `.env.example` als `.env` kopieren.
+3. In der `.env` mindestens diese beiden Werte setzen:
+
+   ```ini
+   ADMIN_PASSWORD='ein langes eigenes Passwort'
+
+   # Windows
+   UPLOAD_PATH='D:\Freigaben'
+   # oder Linux
+   UPLOAD_PATH='/srv/eagleshare'
+   ```
+
+4. Starten:
+
+   ```sh
+   docker compose up -d --build
+   ```
+
+Die Startseite liegt auf <http://localhost:28200>, die Verwaltung auf <http://localhost:28200/admin>.
+
+Nach einer Änderung an der `.env` genügt `docker compose up -d`. Für ein Update: `git pull` und danach `docker compose up -d --build`.
+
+## Einstellungen
+
+| Variable | Standard | Bedeutung |
+|---|---|---|
+| `ADMIN_PASSWORD` | – | Passwort der Verwaltung, mindestens 12 Zeichen. Pflicht. |
+| `UPLOAD_PATH` | `./uploads` | Ordner auf dem Host für die Dateien, Windows- oder Linux-Pfad. |
+| `PORT` | `28200` | Port auf dem Host. |
+| `BIND_ADDRESS` | `0.0.0.0` | Adresse, an der der Port offen ist. `127.0.0.1` heißt: nur auf diesem Rechner. |
+| `BASE_URL` | leer | Öffentliche Adresse für die Links, z. B. `https://dateien.example.com`. |
+| `NETWORK` | `eagleshare` | Name des Docker-Netzwerks. |
+| `NETWORK_EXTERNAL` | `false` | `true`, wenn es das Netzwerk schon gibt, etwa das deines Reverse Proxys. |
+| `TRUST_PROXY` | `false` | `true`, wenn EagleShare nur über einen Reverse Proxy erreichbar ist. |
+| `PUID`, `PGID` | `1000` | Nur Linux: Benutzer und Gruppe, denen die Dateien gehören. |
+| `TZ` | `Europe/Berlin` | Zeitzone für angezeigte Ablaufdaten. |
+
+Unter Linux muss der Benutzer `PUID` im Upload-Ordner schreiben dürfen. Einen Ordner, den Docker neu anlegt, übergibt EagleShare ihm selbst. Bei einem Ordner mit Inhalt hilft `sudo chown 1000:1000 /srv/eagleshare`.
+
+## Ins Internet stellen
+
+Ohne HTTPS gehen Passwörter und Dateien unverschlüsselt durchs Netz. Stell deshalb einen Reverse Proxy davor, der HTTPS übernimmt, und öffne den Port 28200 nicht selbst nach außen. Unter Linux umgehen von Docker geöffnete Ports auch Firewalls wie `ufw`.
+
+```ini
+BASE_URL=https://dateien.example.com
+BIND_ADDRESS=127.0.0.1
+TRUST_PROXY=true
+```
+
+Läuft der Proxy selbst in Docker, trägst du sein Netzwerk bei `NETWORK` ein und setzt `NETWORK_EXTERNAL=true`. Das Ziel ist dann `http://eagleshare:28200`, sonst `http://127.0.0.1:28200`.
+
+Beispiel für [Caddy](https://caddyserver.com), das sich selbst um das Zertifikat kümmert:
+
+```
+dateien.example.com {
+	reverse_proxy 127.0.0.1:28200
+}
+```
+
+Bei nginx sind drei Zeilen wichtig, weil es sonst Uploads über 1 MB ablehnt und alle Besucher gleich aussehen:
+
+```nginx
+location / {
+    proxy_pass http://127.0.0.1:28200;
+    client_max_body_size 16m;
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_set_header X-Forwarded-Proto $scheme;
+}
+```
+
+## Sicherheit
+
+- Der Container läuft ohne root, ohne Linux-Capabilities und mit schreibgeschütztem Dateisystem. Das Image enthält nur das Programm, keine Shell und keine weiteren Pakete.
+- Vor dem Start läuft kurz der Dienst `init`. Er darf nur Besitzer ändern, hat kein Netzwerk und übergibt neu angelegte Ordner an den Benutzer ohne Rechte.
+- Nach 10 falschen Passwörtern ist für 5 Minuten Schluss. Ein Browser, der schon einmal angemeldet war, wird von fremden Fehlversuchen nicht ausgesperrt.
+- Link-Passwörter werden nur als Hash gespeichert (PBKDF2). Links enthalten 128 Bit Zufall und sind nicht zu erraten.
+- Das Admin-Passwort steht im Klartext in der `.env`. Schütze die Datei entsprechend. Alternativ liest EagleShare es aus der Datei, die `ADMIN_PASSWORD_FILE` nennt.
+
+## Sichern
+
+Zu einer Sicherung gehören der Ordner `UPLOAD_PATH` und das Docker-Volume `eagleshare_config` mit den Links und Einstellungen. `docker compose down -v` löscht dieses Volume und damit alle Links.
+
+## Entwickeln
+
+```sh
+go test ./...
+```
+
+Das Programm nutzt nur die Standardbibliothek von Go. Die Oberfläche liegt in `web/` und braucht keinen Build-Schritt.

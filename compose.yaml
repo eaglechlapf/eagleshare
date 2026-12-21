@@ -1,0 +1,72 @@
+name: eagleshare
+
+x-hardening: &hardening
+  image: eagleshare:latest
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+
+x-volumes: &volumes
+  - type: bind
+    source: ${UPLOAD_PATH:?Bitte UPLOAD_PATH in der .env setzen}
+    target: /data
+    bind:
+      create_host_path: true
+  - type: volume
+    source: config
+    target: /config
+
+services:
+  # Runs for a moment before each start: gives a newly created upload folder to
+  # the unprivileged user. It has no network and only the right to do that.
+  init:
+    <<: *hardening
+    build: .
+    command: ["init"]
+    user: "0:0"
+    cap_add: [CHOWN]
+    network_mode: none
+    restart: "no"
+    healthcheck:
+      disable: true
+    environment:
+      PUID: ${PUID:-1000}
+      PGID: ${PGID:-1000}
+    volumes: *volumes
+
+  eagleshare:
+    <<: *hardening
+    pull_policy: never
+    depends_on:
+      init:
+        condition: service_completed_successfully
+    user: "${PUID:-1000}:${PGID:-1000}"
+    restart: unless-stopped
+    networks: [web]
+    mem_limit: 512m
+    memswap_limit: 512m
+    pids_limit: 256
+    ulimits:
+      nofile: 4096
+    ports:
+      - "${BIND_ADDRESS:-0.0.0.0}:${PORT:-28200}:28200"
+    environment:
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?Bitte ADMIN_PASSWORD in der .env setzen}
+      BASE_URL: ${BASE_URL:-}
+      GOMEMLIMIT: 400MiB
+      TRUST_PROXY: ${TRUST_PROXY:-false}
+      TZ: ${TZ:-Europe/Berlin}
+    volumes: *volumes
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+
+networks:
+  web:
+    name: ${NETWORK:-eagleshare}
+    external: ${NETWORK_EXTERNAL:-false}
+
+volumes:
+  config:

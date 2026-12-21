@@ -1,0 +1,412 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+	"unicode"
+	"unicode/utf8"
+)
+
+const (
+	partsDir       = ".eagleshare-uploads" // unfinished uploads, inside the upload folder
+	maxChunk       = 64 << 20
+	maxNameBytes   = 200
+	uploadIdleTime = 24 * time.Hour
+	chunkReadIdle  = time.Minute
+	maxUploads     = 100
+)
+
+// upload is a file that arrives in chunks, so that big files survive a dropped
+// connection and pass proxies that limit the size of a request.
+type upload struct {
+	mu     sync.Mutex
+	name   string
+	size   int64
+	offset int64
+	path   string
+	used   time.Time
+	done   bool
+}
+
+var reservedNames = regexp.MustCompile(`(?i)^(con|prn|aux|nul|conin\$|conout\$|com[0-9¹²³]|lpt[0-9¹²³])\s*(\.|$)`)
+
+// cleanName turns whatever the browser sent into a file name that is valid on
+// Windows and Linux and cannot leave the upload folder.
+func cleanName(raw string) string {
+	raw = strings.ToValidUTF8(raw, "_")
+	raw = raw[strings.LastIndexAny(raw, `/\`)+1:]
+	name := strings.Map(func(r rune) rune {
+		switch {
+		case unicode.IsControl(r), unicode.Is(unicode.Bidi_Control, r), strings.ContainsRune("\u200b\u2028\u2029\ufeff", r):
+			return -1 // invisible; bidi controls can even disguise a file extension
+		case strings.ContainsRune(`<>:"|?*`, r):
+			return '_'
+		}
+		return r
+	}, raw)
+	name = strings.TrimRight(strings.TrimSpace(name), ". ")
+	if len(name) > maxNameBytes {
+		ext := filepath.Ext(name)
+		if len(ext) > 20 {
+			ext = ""
+		}
+		cut := maxNameBytes - len(ext)
+		for !utf8.RuneStart(name[cut]) {
+			cut--
+		}
+		name = strings.TrimRight(name[:cut], ". ") + ext
+	}
+	if name == "" {
+		return "datei"
+	}
+	if reservedNames.MatchString(name) || strings.HasPrefix(strings.ToLower(name), ".eagleshare") {
+		name = "_" + name
+	}
+	return name
+}
+
+// numbered returns "bild (2).jpg" for ("bild.jpg", 2).
+func numbered(name string, n int) string {
+	if n < 2 {
+		return name
+	}
+	ext := filepath.Ext(name)
+	if ext == name {
+		ext = ""
+	}
+	return fmt.Sprintf("%s (%d)%s", strings.TrimSuffix(name, ext), n, ext)
+}
+
+func (a *app) diskPath(f file) string {
+	return filepath.Join(a.cfg.UploadDir, filepath.Base(f.DiskName))
+}
+
+// diskSlots bounds how many reads wait for the disk at the same time. Each one
+// occupies a thread, and on a slow disk or network drive they would add up.
+var diskSlots = make(chan struct{}, 32)
+
+type slowFile struct{ *os.File }
+
+func (f slowFile) Read(p []byte) (int, error) {
+	diskSlots <- struct{}{}
+	defer func() { <-diskSlots }()
+	return f.File.Read(p)
+}
+
+func lstat(path string) (os.FileInfo, error) {
+	diskSlots <- struct{}{}
+	defer func() { <-diskSlots }()
+	return os.Lstat(path)
+}
+
+// openFile opens an uploaded file and refuses anything but a regular file, in
+// case something else was put in its place on the host.
+func (a *app) openFile(f file) (*slowFile, os.FileInfo, error) {
+	path := a.diskPath(f)
+	info, err := lstat(path)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, nil, errors.New("keine reguläre Datei")
+	}
+	diskSlots <- struct{}{}
+	defer func() { <-diskSlots }()
+	h, err := os.Open(path)
+	return &slowFile{h}, info, err
+}
+
+func (a *app) handleUploadCreate(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Name string `json:"name"`
+		Size int64  `json:"size"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	if in.Size < 0 {
+		writeError(w, http.StatusBadRequest, "Ungültige Dateigröße.")
+		return
+	}
+	id := randomID()
+	u := &upload{name: cleanName(in.Name), size: in.Size, path: filepath.Join(a.cfg.UploadDir, partsDir, id), used: time.Now()}
+	a.uploadsMu.Lock()
+	defer a.uploadsMu.Unlock()
+	if len(a.uploads) >= maxUploads {
+		writeError(w, http.StatusTooManyRequests, "Zu viele offene Uploads.")
+		return
+	}
+	if err := os.MkdirAll(filepath.Dir(u.path), 0o700); err != nil {
+		writeDiskError(w, err)
+		return
+	}
+	f, err := os.OpenFile(u.path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o640)
+	if err != nil {
+		writeDiskError(w, err)
+		return
+	}
+	f.Close()
+	a.uploads[id] = u
+	writeJSON(w, http.StatusCreated, map[string]any{"id": id})
+}
+
+// lockUpload finds an upload and claims it. The caller must unlock it.
+func (a *app) lockUpload(w http.ResponseWriter, r *http.Request) *upload {
+	a.uploadsMu.Lock()
+	u := a.uploads[r.PathValue("id")]
+	a.uploadsMu.Unlock()
+	if u == nil {
+		writeError(w, http.StatusNotFound, "Dieser Upload existiert nicht mehr.")
+		return nil
+	}
+	if !u.mu.TryLock() {
+		w.Header().Set("Retry-After", "1")
+		writeError(w, http.StatusConflict, "Der Upload ist gerade beschäftigt.")
+		return nil
+	}
+	if u.done {
+		u.mu.Unlock()
+		writeError(w, http.StatusNotFound, "Dieser Upload existiert nicht mehr.")
+		return nil
+	}
+	u.used = time.Now()
+	return u
+}
+
+func (a *app) forgetUpload(id string) {
+	a.uploadsMu.Lock()
+	defer a.uploadsMu.Unlock()
+	delete(a.uploads, id)
+}
+
+func (a *app) handleUploadStatus(w http.ResponseWriter, r *http.Request) {
+	if u := a.lockUpload(w, r); u != nil {
+		defer u.mu.Unlock()
+		writeJSON(w, http.StatusOK, map[string]any{"offset": u.offset})
+	}
+}
+
+// idleReader ends a request whose body stops arriving.
+type idleReader struct {
+	r  io.Reader
+	rc *http.ResponseController
+}
+
+func (i idleReader) Read(p []byte) (int, error) {
+	i.rc.SetReadDeadline(time.Now().Add(chunkReadIdle))
+	return i.r.Read(p)
+}
+
+func (a *app) handleUploadChunk(w http.ResponseWriter, r *http.Request) {
+	u := a.lockUpload(w, r)
+	if u == nil {
+		return
+	}
+	defer u.mu.Unlock()
+	offset, err := strconv.ParseInt(r.URL.Query().Get("offset"), 10, 64)
+	if err != nil || offset != u.offset {
+		writeJSON(w, http.StatusConflict, map[string]any{"error": "Falsche Position.", "offset": u.offset})
+		return
+	}
+	f, err := os.OpenFile(u.path, os.O_WRONLY, 0)
+	if err != nil {
+		writeDiskError(w, err)
+		return
+	}
+	defer f.Close()
+	if _, err := f.Seek(offset, io.SeekStart); err != nil {
+		writeDiskError(w, err)
+		return
+	}
+	rc := http.NewResponseController(w)
+	body := http.MaxBytesReader(w, r.Body, min(maxChunk, u.size-u.offset))
+	n, err := io.Copy(f, idleReader{body, rc})
+	u.offset += n // what arrived stays, the browser continues from there
+	u.used = time.Now()
+	rc.SetWriteDeadline(time.Now().Add(time.Minute))
+	var tooBig *http.MaxBytesError
+	var pathErr *os.PathError
+	switch {
+	case errors.As(err, &tooBig):
+		writeError(w, http.StatusRequestEntityTooLarge, "Es kamen mehr Daten an als angekündigt.")
+	case errors.As(err, &pathErr):
+		writeDiskError(w, err)
+	case err != nil:
+		writeError(w, http.StatusBadRequest, "Die Übertragung wurde unterbrochen.")
+	default:
+		writeJSON(w, http.StatusOK, map[string]any{"offset": u.offset})
+	}
+}
+
+func (a *app) handleUploadComplete(w http.ResponseWriter, r *http.Request) {
+	u := a.lockUpload(w, r)
+	if u == nil {
+		return
+	}
+	defer u.mu.Unlock()
+	if u.offset != u.size {
+		writeError(w, http.StatusConflict, "Die Datei ist noch nicht vollständig.")
+		return
+	}
+	if err := syncFile(u.path); err != nil {
+		writeDiskError(w, err)
+		return
+	}
+	f := file{ID: randomID(), Name: u.name, Size: u.size, CreatedAt: time.Now().UTC()}
+	// The store lock also makes sure two uploads never pick the same name.
+	err := a.store.update(func(s *state) error {
+		for n := 1; ; n++ {
+			f.DiskName = numbered(u.name, n)
+			_, err := os.Lstat(a.diskPath(f))
+			if errors.Is(err, os.ErrNotExist) {
+				break
+			}
+			if err != nil {
+				return err
+			}
+		}
+		if err := os.Rename(u.path, a.diskPath(f)); err != nil {
+			return err
+		}
+		s.Files = append(s.Files, f)
+		return nil
+	})
+	if err != nil {
+		// If only saving the metadata failed, move the file back for a retry.
+		if _, statErr := os.Lstat(u.path); errors.Is(statErr, os.ErrNotExist) && f.DiskName != "" {
+			os.Rename(a.diskPath(f), u.path)
+		}
+		writeDiskError(w, err)
+		return
+	}
+	u.done = true
+	a.forgetUpload(r.PathValue("id"))
+	writeJSON(w, http.StatusCreated, a.fileView(f))
+}
+
+func syncFile(path string) error {
+	f, err := os.OpenFile(path, os.O_WRONLY, 0)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	return f.Sync()
+}
+
+func (a *app) handleUploadCancel(w http.ResponseWriter, r *http.Request) {
+	u := a.lockUpload(w, r)
+	if u == nil {
+		return
+	}
+	defer u.mu.Unlock()
+	u.done = true
+	os.Remove(u.path)
+	a.forgetUpload(r.PathValue("id"))
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// dropStaleUploads removes uploads nobody continued.
+func (a *app) dropStaleUploads(maxIdle time.Duration) {
+	a.uploadsMu.Lock()
+	defer a.uploadsMu.Unlock()
+	for id, u := range a.uploads {
+		if !u.mu.TryLock() {
+			continue
+		}
+		if time.Since(u.used) > maxIdle {
+			u.done = true
+			os.Remove(u.path)
+			delete(a.uploads, id)
+		}
+		u.mu.Unlock()
+	}
+}
+
+func (a *app) handleFilePublish(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Public bool `json:"public"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	err := a.store.update(func(s *state) error {
+		for i := range s.Files {
+			if s.Files[i].ID == r.PathValue("id") {
+				s.Files[i].Public = in.Public
+				return nil
+			}
+		}
+		return errNotFound
+	})
+	if errors.Is(err, errNotFound) {
+		writeError(w, http.StatusNotFound, "Diese Datei existiert nicht mehr.")
+		return
+	}
+	if err != nil {
+		writeDiskError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (a *app) handleFileDelete(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	err := a.store.update(func(s *state) error {
+		f, ok := s.file(id)
+		if !ok {
+			return errNotFound
+		}
+		if err := os.Remove(a.diskPath(f)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		files := s.Files[:0]
+		for _, other := range s.Files {
+			if other.ID != id {
+				files = append(files, other)
+			}
+		}
+		s.Files = files
+		shares := s.Shares[:0]
+		for _, sh := range s.Shares {
+			ids := sh.FileIDs[:0]
+			for _, fid := range sh.FileIDs {
+				if fid != id {
+					ids = append(ids, fid)
+				}
+			}
+			if sh.FileIDs = ids; len(ids) > 0 {
+				shares = append(shares, sh)
+			}
+		}
+		s.Shares = shares
+		return nil
+	})
+	if errors.Is(err, errNotFound) {
+		writeError(w, http.StatusNotFound, "Diese Datei existiert nicht mehr.")
+		return
+	}
+	if err != nil {
+		writeDiskError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func writeDiskError(w http.ResponseWriter, err error) {
+	log.Printf("Speicherfehler: %v", err)
+	if isDiskFull(err) {
+		writeError(w, http.StatusInsufficientStorage, "Auf dem Server ist kein Speicherplatz mehr frei.")
+		return
+	}
+	writeError(w, http.StatusInternalServerError, "Der Server konnte nicht auf den Speicher zugreifen. Details stehen im Container-Log.")
+}

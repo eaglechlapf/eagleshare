@@ -1,0 +1,78 @@
+{{template "head"}}<title>EagleShare</title>
+<script src="/static/admin.js" defer></script>
+</head>
+<body>
+<header class="top">{{template "brand"}}<div class="actions">{{template "theme"}}<button type="button" class="quiet" id="logout">Abmelden</button></div></header>
+<main class="admin">
+  <h1 class="visually-hidden">Dateien verwalten</h1>
+  <label class="drop" id="drop">
+    <input type="file" id="picker" multiple>
+    <strong>Dateien hier ablegen</strong>
+    <span>oder klicken, um sie auszuwählen</span>
+  </label>
+  <ul class="rows" id="uploads" aria-label="Laufende Uploads"></ul>
+  <p class="error" id="problem" role="alert" hidden></p>
+
+  <section aria-labelledby="files-title">
+    <h2 id="files-title">Dateien</h2>
+    <ul class="rows" id="files"></ul>
+    <p class="empty" id="files-empty" hidden>Noch keine Dateien. Lade oben die erste hoch.</p>
+  </section>
+
+  <section aria-labelledby="shares-title">
+    <h2 id="shares-title">Links</h2>
+    <ul class="rows" id="shares"></ul>
+    <p class="empty" id="shares-empty" hidden>Noch keine Links. Wähle Dateien aus und erstelle einen.</p>
+  </section>
+</main>
+
+<div class="selection" id="selection" hidden>
+  <span id="selection-text" aria-live="polite"></span>
+  <button type="button" class="quiet" id="selection-clear">Aufheben</button>
+  <button type="button" class="primary" id="selection-share">Link erstellen</button>
+</div>
+
+<dialog id="share-dialog" aria-labelledby="share-heading">
+  <form id="share-form" class="stack">
+    <h2 id="share-heading">Link erstellen</h2>
+    <p class="lead" id="share-files"></p>
+    <label>Titel <small>optional, sehen die Empfänger</small>
+      <input name="title" maxlength="120" autocomplete="off">
+    </label>
+    <label>Passwort <small>optional</small>
+      <input name="password" type="text" maxlength="64" autocomplete="off" spellcheck="false" autocapitalize="off">
+    </label>
+    <label>Ablaufdatum <small>optional</small>
+      <select name="expiry">
+        <option value="">Läuft nicht ab</option>
+        <option value="1">In 1 Tag</option>
+        <option value="7">In 7 Tagen</option>
+        <option value="30">In 30 Tagen</option>
+        <option value="custom">Eigenes Datum</option>
+      </select>
+    </label>
+    <label id="custom-expiry" hidden>Läuft ab am
+      <input name="date" type="datetime-local">
+    </label>
+    <p class="error" role="alert" hidden></p>
+    <div class="buttons"><button type="button" class="quiet" data-close>Abbrechen</button><button class="primary">Link erstellen</button></div>
+  </form>
+  <div id="share-result" class="stack" hidden>
+    <h2>Dein Link ist fertig</h2>
+    <label>Link
+      <input id="share-url" readonly>
+    </label>
+    <p class="hint" id="share-hint" hidden></p>
+    <div class="buttons"><button type="button" class="quiet" data-close>Schließen</button><button type="button" class="primary" id="share-copy">Link kopieren</button></div>
+  </div>
+</dialog>
+
+<dialog id="confirm" aria-labelledby="confirm-title">
+  <form method="dialog" class="stack">
+    <h2 id="confirm-title"></h2>
+    <p class="lead" id="confirm-text"></p>
+    <div class="buttons"><button class="quiet" value="">Abbrechen</button><button class="danger" value="yes" id="confirm-yes"></button></div>
+  </form>
+</dialog>
+</body>
+</html>

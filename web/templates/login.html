@@ -1,0 +1,18 @@
+{{template "head"}}<title>Anmelden – EagleShare</title>
+<script src="/static/login.js" defer></script>
+</head>
+<body class="centered">
+<header class="top">{{template "brand"}}{{template "theme"}}</header>
+<main class="narrow">
+  <h1>Anmelden</h1>
+  <form id="login" class="stack">
+    <label>Admin-Passwort
+      <input type="password" name="password" autocomplete="current-password" required autofocus>
+    </label>
+    <p class="error" role="alert" hidden></p>
+    <button class="primary">Anmelden</button>
+  </form>
+  <noscript><p class="error">Für die Verwaltung muss JavaScript aktiv sein.</p></noscript>
+</main>
+</body>
+</html>
