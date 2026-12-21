@@ -108,7 +108,7 @@ func TestAdminNeedsLoginAndHeader(t *testing.T) {
 	_, c := newTestApp(t)
 	for _, req := range [][2]string{
 		{"GET", "/api/state"}, {"POST", "/api/uploads"}, {"PUT", "/api/uploads/x"}, {"GET", "/api/uploads/x"}, {"DELETE", "/api/uploads/x"},
-		{"POST", "/api/uploads/x/complete"}, {"PUT", "/api/files/x"}, {"DELETE", "/api/files/x"}, {"POST", "/api/shares"}, {"DELETE", "/api/shares/x"}, {"POST", "/api/logout"},
+		{"POST", "/api/uploads/x/complete"}, {"POST", "/api/files/move"}, {"POST", "/api/folders"}, {"PUT", "/api/folders/x"}, {"DELETE", "/api/folders/x"}, {"PUT", "/api/files/x"}, {"DELETE", "/api/files/x"}, {"POST", "/api/shares"}, {"DELETE", "/api/shares/x"}, {"POST", "/api/logout"},
 	} {
 		c.api(401, req[0], req[1], nil, nil)
 	}
@@ -242,6 +242,67 @@ func TestPublicFiles(t *testing.T) {
 	c.api(204, "PUT", "/api/files/"+public.ID, map[string]bool{"public": false}, nil)
 	if status, _, _ := guest.do("GET", "/public/"+public.ID, nil); status != 404 {
 		t.Errorf("hidden again: %d", status)
+	}
+}
+
+func TestFoldersAndSearch(t *testing.T) {
+	a, c := newTestApp(t)
+	c.login()
+	flyer, secret, loose := c.upload("Flyer Übersicht.pdf", "f"), c.upload("Flyer geheim.pdf", "s"), c.upload("lose.txt", "l")
+	c.api(201, "POST", "/api/shares", map[string]any{"fileIds": []string{secret.ID}}, nil)
+	guest := newClient(t, c.base)
+	get := func(path string) (int, string) {
+		status, b, _ := guest.do("GET", path, nil)
+		return status, string(b)
+	}
+	var moved, hidden struct{ FolderID, ID string }
+	c.api(200, "POST", "/api/files/move", map[string]any{"fileIds": []string{flyer.ID, secret.ID}, "newFolder": " Sommerfest "}, &moved)
+	c.api(201, "POST", "/api/folders", map[string]string{"name": "Interna"}, &hidden)
+
+	// Moving alone publishes nothing, and neither the folder nor its name shows.
+	if _, page := get("/"); strings.Contains(page, "Sommerfest") || strings.Contains(page, "Flyer") {
+		t.Errorf("moving published something: %s", page)
+	}
+	if status, page := get("/folder/" + moved.FolderID); status != 404 || strings.Contains(page, "Sommerfest") {
+		t.Errorf("folder without public files: %d", status)
+	}
+
+	c.api(200, "POST", "/api/files/move", map[string]any{"fileIds": []string{flyer.ID, loose.ID}, "folderId": moved.FolderID, "publish": true}, nil)
+	c.api(200, "POST", "/api/files/move", map[string]any{"fileIds": []string{loose.ID}, "folderId": ""}, nil)
+	_, page := get("/")
+	for text, want := range map[string]bool{"Sommerfest": true, "1 Datei<": true, "lose.txt": true, "Übersicht": false, "geheim": false, "Interna": false} {
+		if strings.Contains(page, text) != want {
+			t.Errorf("start page, %q: want %v", text, want)
+		}
+	}
+	if status, page := get("/folder/" + moved.FolderID); status != 200 || !strings.Contains(page, "Übersicht") || strings.Contains(page, "geheim") || strings.Contains(page, "lose") {
+		t.Errorf("folder page %d: %s", status, page)
+	}
+
+	for query, want := range map[string]string{"flyer": "Übersicht", "UBERSICHT pdf": "Übersicht", "u\u0308bers": "Übersicht", "sommerfest": "Übersicht", "lose": "lose.txt"} {
+		if _, page := get("/?q=" + url.QueryEscape(query)); !strings.Contains(page, want) || strings.Contains(page, secret.ID) {
+			t.Errorf("search %q: %s", query, page)
+		}
+	}
+	for _, query := range []string{"geheim", "interna", "flyer lose"} {
+		if _, page := get("/?q=" + url.QueryEscape(query)); !strings.Contains(page, "Keine Datei gefunden") || strings.Contains(page, "/public/") {
+			t.Errorf("search %q found something: %s", query, page)
+		}
+	}
+	if _, page := get("/?q=" + url.QueryEscape(`"><script>alert(1)</script>`)); strings.Contains(page, "<script>alert") {
+		t.Error("the query is not escaped")
+	}
+
+	c.api(409, "POST", "/api/folders", map[string]string{"name": "sommerfest"}, nil)
+	c.api(400, "POST", "/api/folders", map[string]string{"name": " \u202e "}, nil)
+	c.api(404, "POST", "/api/files/move", map[string]any{"fileIds": []string{flyer.ID}, "folderId": "weg"}, nil)
+	c.api(204, "PUT", "/api/folders/"+moved.FolderID, map[string]string{"name": "SOMMERFEST"}, nil)
+	c.api(204, "DELETE", "/api/folders/"+moved.FolderID, nil, nil)
+	if _, page := get("/"); !strings.Contains(page, "Übersicht") || strings.Contains(page, "SOMMERFEST") || strings.Contains(page, "geheim") {
+		t.Errorf("after deleting the folder: %s", page)
+	}
+	if n := len(a.store.snapshot().Files); n != 3 {
+		t.Errorf("%d files left, want 3", n)
 	}
 }
 

@@ -1,12 +1,20 @@
-{{template "head"}}<title>EagleShare</title>
+{{template "head"}}<title>{{if .Query}}Suche: {{.Query}} – {{else if .Folder}}{{.Folder.Name}} – {{end}}EagleShare</title>
 </head>
 <body class="centered">
 <header class="top">{{template "brand"}}<div class="actions">{{template "theme"}}<a class="button quiet" href="/admin">Anmelden</a></div></header>
 <main class="share">
-  {{if .}}<h1>Öffentliche Dateien</h1>
-  <ul class="files">
-    {{range .}}<li><a class="file" href="/public/{{.ID}}" download>{{template "file-icon" .Icon}}<span class="name">{{.Name}}</span><span class="meta">{{size .Size}}</span>{{template "download-icon"}}</a></li>{{end}}
-  </ul>
+  {{if or .Folder .Query}}<a class="back" href="/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>Alle Dateien</a>{{end}}
+  {{if or .Folder .Query .Folders .Files}}
+  <h1>{{if .Query}}Suche{{else if .Folder}}{{.Folder.Name}}{{else}}Öffentliche Dateien{{end}}</h1>
+  <form class="search" action="/" role="search">
+    <input type="search" name="q" value="{{.Query}}" maxlength="100" placeholder="Dateien suchen" aria-label="Dateien suchen" autocomplete="off" required>
+    <button class="icon-button" aria-label="Suchen" title="Suchen"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="m16 16 4 4"/></svg></button>
+  </form>
+  {{if .Query}}<p class="lead" role="status">{{if not .Files}}Keine Datei gefunden für „{{.Query}}“. Versuch es mit einem kürzeren Begriff.{{else if eq (len .Files) 1}}1 Datei gefunden{{else}}{{len .Files}} Dateien gefunden{{end}}</p>{{end}}
+  {{if or .Folders .Files}}<ul class="files">
+    {{range .Folders}}<li><a class="file" href="/folder/{{.ID}}">{{template "file-icon" "folder"}}<span class="name">{{.Name}}</span><span class="meta">{{if eq .Count 1}}1 Datei{{else}}{{.Count}} Dateien{{end}}</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg></a></li>
+    {{end}}{{range .Files}}<li><a class="file" href="/public/{{.ID}}" download>{{template "file-icon" .Icon}}<span class="name">{{.Name}}{{if .Folder}}<span class="meta where">in {{.Folder}}</span>{{end}}</span><span class="meta">{{size .Size}}</span>{{template "download-icon"}}</a></li>
+    {{end}}</ul>{{end}}
   {{else}}<h1>Hier ist gerade nichts öffentlich</h1>
   <p class="lead">Hast du einen Link bekommen? Dann öffne ihn direkt, um zu deinen Dateien zu kommen.</p>{{end}}
 </main>

@@ -2,8 +2,9 @@ const $ = (id) => document.getElementById(id);
 const CHUNK = 8 * 1024 * 1024; // passes the request limits of common proxies
 const HEADERS = { 'X-EagleShare': '1' };
 
-let data = { files: [], shares: [], baseUrl: '' };
+let data = { files: [], shares: [], folders: [], baseUrl: '' };
 const selected = new Set();
+const openFolders = new Set();
 
 // --- Helpers ---------------------------------------------------------------
 
@@ -107,11 +108,48 @@ function render() {
   const known = new Set(data.files.filter((f) => !f.missing).map((f) => f.id));
   for (const id of selected) if (!known.has(id)) selected.delete(id);
 
-  $('files').replaceChildren(...data.files.map(fileRow));
-  $('files-empty').hidden = data.files.length > 0;
+  renderFiles();
   $('shares').replaceChildren(...data.shares.map(shareRow));
   $('shares-empty').hidden = data.shares.length > 0;
   renderSelection();
+}
+
+const byName = (a, b) => a.name.localeCompare(b.name, 'de');
+// Ignores case and accents, like the search on the public page.
+const searchKey = (text) => text.toLowerCase().normalize('NFD').replace(/\p{Mn}/gu, '').replaceAll('ß', 'ss');
+
+function renderFiles() {
+  const words = searchKey($('filter').value).split(/\s+/).filter(Boolean);
+  const names = new Map(data.folders.map((f) => [f.id, f.name]));
+  const matches = data.files.filter((f) => {
+    const text = searchKey(`${f.name}\n${names.get(f.folderId) || ''}`);
+    return words.every((word) => text.includes(word));
+  });
+  const folders = data.folders.toSorted(byName)
+    .map((folder) => ({ folder, files: matches.filter((f) => f.folderId === folder.id) }))
+    .filter(({ files }) => files.length || !words.length);
+  $('filter').hidden = data.files.length === 0;
+  $('folders').replaceChildren(...folders.map(({ folder, files }) => folderGroup(folder, files, words.length > 0)));
+  $('files').replaceChildren(...matches.filter((f) => !names.has(f.folderId)).map(fileRow));
+  $('files-empty').hidden = data.files.length > 0 && matches.length > 0;
+  $('files-empty').textContent = data.files.length ? 'Keine Datei gefunden.' : 'Noch keine Dateien. Lade oben die erste hoch.';
+}
+
+function folderGroup(folder, files, searching) {
+  const group = el('details', { className: 'folder', open: searching || openFolders.has(folder.id) });
+  // While searching every match is unfolded, which is not the admin's choice.
+  if (!searching) group.addEventListener('toggle', () => { if (group.open) openFolders.add(folder.id); else openFolders.delete(folder.id); });
+  const actions = el('div', { className: 'buttons' },
+    button('Ordner umbenennen', () => askFolderName('Ordner umbenennen', folder.name, (name) => api('PUT', `/api/folders/${folder.id}`, { name })), `Ordner ${folder.name} umbenennen`),
+    button('Ordner löschen', async () => {
+      if (await confirmDelete('Ordner löschen?', `Der Ordner „${folder.name}“ verschwindet. Die Dateien darin bleiben erhalten und liegen dann in keinem Ordner.`, 'Ordner löschen')) {
+        await run(() => api('DELETE', `/api/folders/${folder.id}`));
+      }
+    }, `Ordner ${folder.name} löschen`));
+  group.append(
+    el('summary', {}, el('span', { className: 'name', textContent: folder.name }), el('span', { className: 'meta', textContent: count(files.length, 'Datei', 'Dateien') })),
+    el('ul', { className: 'rows' }, ...files.map(fileRow)), actions);
+  return group;
 }
 
 function renderSelection() {
@@ -126,7 +164,7 @@ function fileRow(file) {
     renderSelection();
   });
   const meta = file.missing ? 'Fehlt im Upload-Ordner'
-    : `${formatSize(file.size)} · ${formatDate(file.createdAt)}${file.public ? ' · öffentlich auf der Startseite' : ''}`;
+    : `${formatSize(file.size)} · ${formatDate(file.createdAt)}${file.public ? ' · öffentlich' : ''}`;
   const publish = button(file.public ? 'Verbergen' : 'Veröffentlichen', () => run(() => api('PUT', `/api/files/${file.id}`, { public: !file.public })),
     file.public ? `${file.name} nicht mehr auf der Startseite zeigen` : `${file.name} auf der Startseite zeigen`);
   publish.title = file.public ? 'Nicht mehr auf der Startseite zeigen' : 'Für alle auf der Startseite zeigen';
@@ -334,7 +372,7 @@ $('selection-share').addEventListener('click', () => {
   $('share-files').textContent = names.length > 3 ? `${names.slice(0, 2).join(', ')} und ${names.length - 2} weitere` : names.join(', ');
   $('share-dialog').showModal();
 });
-for (const b of document.querySelectorAll('[data-close]')) b.addEventListener('click', () => $('share-dialog').close());
+for (const b of document.querySelectorAll('[data-close]')) b.addEventListener('click', () => b.closest('dialog').close());
 
 form.expiry.addEventListener('change', () => {
   const custom = form.expiry.value === 'custom';
@@ -376,6 +414,82 @@ form.addEventListener('submit', async (e) => {
 });
 $('share-copy').addEventListener('click', () => copyWithFeedback($('share-copy'), $('share-url').value));
 $('share-url').addEventListener('focus', () => $('share-url').select());
+
+// --- Folders ---------------------------------------------------------------
+
+$('filter').addEventListener('input', renderFiles);
+
+// Runs the action of a dialog and closes it, or shows there what went wrong.
+async function submitDialog(dialogForm, action) {
+  const error = dialogForm.querySelector('.error');
+  const submit = dialogForm.querySelector('.primary');
+  submit.disabled = true;
+  error.hidden = true;
+  try {
+    await action();
+    await refresh();
+    dialogForm.closest('dialog').close();
+  } catch (err) {
+    error.textContent = err.message;
+    error.hidden = false;
+  }
+  submit.disabled = false;
+}
+
+const nameForm = $('name-form');
+let saveFolderName;
+
+function askFolderName(title, current, save) {
+  saveFolderName = save;
+  $('name-heading').textContent = title;
+  nameForm.querySelector('.error').hidden = true;
+  nameForm.folderName.value = current;
+  $('name-dialog').showModal();
+  nameForm.folderName.select();
+}
+$('folder-new').addEventListener('click', () => askFolderName('Neuer Ordner', '', async (name) => {
+  openFolders.add((await api('POST', '/api/folders', { name })).id);
+}));
+nameForm.addEventListener('submit', (e) => {
+  e.preventDefault();
+  submitDialog(nameForm, () => saveFolderName(nameForm.folderName.value));
+});
+
+const moveForm = $('move-form');
+const NEW_FOLDER = 'new';
+
+function updateMoveForm() {
+  const isNew = moveForm.folder.value === NEW_FOLDER;
+  $('move-new').hidden = !isNew;
+  moveForm.newFolder.required = isNew;
+}
+moveForm.folder.addEventListener('change', updateMoveForm);
+$('selection-move').addEventListener('click', () => {
+  const files = data.files.filter((f) => selected.has(f.id));
+  moveForm.reset();
+  moveForm.querySelector('.error').hidden = true;
+  const option = (value, textContent) => el('option', { value, textContent });
+  moveForm.folder.replaceChildren(...data.folders.toSorted(byName).map((f) => option(f.id, f.name)), option(NEW_FOLDER, 'Neuer Ordner …'));
+  if (files.some((f) => f.folderId)) moveForm.folder.append(option('', 'Kein Ordner'));
+  $('move-files').textContent = files.length === 1 ? files[0].name : `${files.length} Dateien`;
+  $('move-publish').hidden = files.every((f) => f.public);
+  updateMoveForm();
+  $('move-dialog').showModal();
+});
+moveForm.addEventListener('submit', (e) => {
+  e.preventDefault();
+  submitDialog(moveForm, async () => {
+    const isNew = moveForm.folder.value === NEW_FOLDER;
+    const { folderId } = await api('POST', '/api/files/move', {
+      fileIds: [...selected],
+      folderId: isNew ? '' : moveForm.folder.value,
+      newFolder: isNew ? moveForm.newFolder.value : null,
+      publish: moveForm.publish.checked,
+    });
+    if (folderId) openFolders.add(folderId);
+    selected.clear();
+  });
+});
 
 $('logout').addEventListener('click', async () => {
   try {

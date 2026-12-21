@@ -40,6 +40,12 @@ type upload struct {
 
 var reservedNames = regexp.MustCompile(`(?i)^(con|prn|aux|nul|conin\$|conout\$|com[0-9¹²³]|lpt[0-9¹²³])\s*(\.|$)`)
 
+// isInvisible reports characters that have no place in a name. Bidi controls
+// can even disguise a file extension.
+func isInvisible(r rune) bool {
+	return unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r) || strings.ContainsRune("\u200b\u2028\u2029\ufeff", r)
+}
+
 // cleanName turns whatever the browser sent into a file name that is valid on
 // Windows and Linux and cannot leave the upload folder.
 func cleanName(raw string) string {
@@ -47,8 +53,8 @@ func cleanName(raw string) string {
 	raw = raw[strings.LastIndexAny(raw, `/\`)+1:]
 	name := strings.Map(func(r rune) rune {
 		switch {
-		case unicode.IsControl(r), unicode.Is(unicode.Bidi_Control, r), strings.ContainsRune("\u200b\u2028\u2029\ufeff", r):
-			return -1 // invisible; bidi controls can even disguise a file extension
+		case isInvisible(r):
+			return -1
 		case strings.ContainsRune(`<>:"|?*`, r):
 			return '_'
 		}

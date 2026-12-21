@@ -107,6 +107,7 @@ func (a *app) handler() http.Handler {
 	})
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok")) })
 	mux.HandleFunc("GET /{$}", a.handleHome)
+	mux.HandleFunc("GET /folder/{folder}", a.handlePublicFolder)
 	mux.HandleFunc("GET /public/{file}", a.handlePublicFile)
 	mux.HandleFunc("GET /admin", a.handleAdmin)
 
@@ -126,6 +127,10 @@ func (a *app) handler() http.Handler {
 	admin("PUT /api/uploads/{id}", a.handleUploadChunk)
 	admin("POST /api/uploads/{id}/complete", a.handleUploadComplete)
 	admin("DELETE /api/uploads/{id}", a.handleUploadCancel)
+	admin("POST /api/files/move", a.handleFilesMove)
+	admin("POST /api/folders", a.handleFolderCreate)
+	admin("PUT /api/folders/{id}", a.handleFolderRename)
+	admin("DELETE /api/folders/{id}", a.handleFolderDelete)
 	admin("PUT /api/files/{id}", a.handleFilePublish)
 	admin("DELETE /api/files/{id}", a.handleFileDelete)
 	admin("POST /api/shares", a.handleShareCreate)
@@ -159,20 +164,6 @@ func (a *app) requireAdmin(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
-}
-
-// handleHome lists the files the admin has made public, and only those.
-func (a *app) handleHome(w http.ResponseWriter, r *http.Request) {
-	var files []fileView
-	for _, f := range a.store.snapshot().Files {
-		if f.Public {
-			if v := a.fileView(f); !v.Missing {
-				files = append(files, v)
-			}
-		}
-	}
-	newestFirst(files)
-	a.render(w, http.StatusOK, "home.html", files)
 }
 
 func newestFirst(files []fileView) {
@@ -236,6 +227,8 @@ type fileView struct {
 	CreatedAt time.Time `json:"createdAt"`
 	Public    bool      `json:"public"`
 	Missing   bool      `json:"missing"` // removed from the folder on the host
+	FolderID  string    `json:"folderId"`
+	Folder    string    `json:"-"` // name, only filled in for search results
 }
 
 type shareView struct {
@@ -251,7 +244,10 @@ type shareView struct {
 
 func (a *app) fileView(f file) fileView {
 	info, err := lstat(a.diskPath(f))
-	return fileView{f.ID, f.Name, f.DiskName, f.Size, f.CreatedAt, f.Public, err != nil || !info.Mode().IsRegular()}
+	return fileView{
+		ID: f.ID, Name: f.Name, DiskName: f.DiskName, Size: f.Size, CreatedAt: f.CreatedAt,
+		Public: f.Public, Missing: err != nil || !info.Mode().IsRegular(), FolderID: f.FolderID,
+	}
 }
 
 func viewShare(s share) shareView {
@@ -270,7 +266,7 @@ func (a *app) handleState(w http.ResponseWriter, r *http.Request) {
 	}
 	newestFirst(files)
 	sort.SliceStable(shares, func(i, j int) bool { return shares[i].CreatedAt.After(shares[j].CreatedAt) })
-	writeJSON(w, http.StatusOK, map[string]any{"files": files, "shares": shares, "baseUrl": a.cfg.BaseURL})
+	writeJSON(w, http.StatusOK, map[string]any{"files": files, "shares": shares, "folders": append([]folder{}, s.Folders...), "baseUrl": a.cfg.BaseURL})
 }
 
 func (a *app) render(w http.ResponseWriter, status int, name string, data any) {

@@ -4,7 +4,7 @@ Selbst gehosteter Dienst zum Teilen von Dateien. Du lädst Dateien im Browser ho
 
 - Links mit einer oder mehreren Dateien, einzeln oder als ZIP
 - Passwort und Ablaufdatum pro Link, beides optional
-- Startseite mit Dateien, die du ausdrücklich veröffentlichst
+- Startseite mit Dateien, die du ausdrücklich veröffentlichst, sortiert in Ordner und mit Suche
 - Große Dateien: Der Upload läuft nach einem Verbindungsabbruch von selbst weiter
 - Heller und dunkler Modus, auch auf dem Handy
 - Die Dateien liegen unter ihrem normalen Namen in einem Ordner deiner Wahl

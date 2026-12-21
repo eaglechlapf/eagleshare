@@ -16,7 +16,8 @@
 {{define "download-icon"}}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m-5-4.500 5 5 5-5M5 20h14"/></svg>{{end}}
 
 {{define "file-icon"}}<svg class="type" viewBox="0 0 24 24" aria-hidden="true">
-{{- if eq . "image"}}<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.500" cy="9.500" r="1.500"/><path d="m4 18 5-4.500 3 2.500 4-4 5 4.500"/>
+{{- if eq . "folder"}}<path d="M3 7a2 2 0 0 1 2-2h4l2.500 2.500H19a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>
+{{- else if eq . "image"}}<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.500" cy="9.500" r="1.500"/><path d="m4 18 5-4.500 3 2.500 4-4 5 4.500"/>
 {{- else if eq . "video"}}<rect x="3" y="4" width="18" height="16" rx="2"/><path d="m10 9 5 3-5 3z"/>
 {{- else if eq . "audio"}}<path d="M9 18V6l11-2v12"/><circle cx="6.500" cy="18" r="2.500"/><circle cx="17.500" cy="16" r="2.500"/>
 {{- else if eq . "archive"}}<rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v9a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9M10 13h4"/>
