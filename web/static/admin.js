@@ -10,7 +10,7 @@ const openFolders = new Set();
 
 class ApiError extends Error {
   constructor(status, body) {
-    super(body.error || 'Der Server hat einen Fehler gemeldet.');
+    super(t(body.error || 'The server reported an error.'));
     this.status = status;
     this.body = body;
   }
@@ -31,7 +31,7 @@ async function api(method, path, body) {
       body: body && JSON.stringify(body),
     });
   } catch {
-    throw new Error('Der Server ist nicht erreichbar.');
+    throw new Error(t('The server cannot be reached.'));
   }
   return checkStatus(res.status, await res.json().catch(() => null));
 }
@@ -52,10 +52,9 @@ function formatSize(n) {
   const units = ['B', 'KB', 'MB', 'GB', 'TB'];
   let i = 0;
   while (n >= 1000 && i < units.length - 1) { n /= 1000; i++; }
-  return `${n.toLocaleString('de', { minimumFractionDigits: i ? 1 : 0, maximumFractionDigits: 1 })}\u00a0${units[i]}`;
+  return `${n.toLocaleString(LOCALE, { minimumFractionDigits: i ? 1 : 0, maximumFractionDigits: 1 })}\u00a0${units[i]}`;
 }
-const formatDate = (iso) => new Date(iso).toLocaleString('de', { dateStyle: 'medium', timeStyle: 'short' });
-const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+const formatDate = (iso) => new Date(iso).toLocaleString(LOCALE, { dateStyle: 'medium', timeStyle: 'short' });
 
 function showProblem(err) {
   $('problem').textContent = err ? err.message : '';
@@ -79,7 +78,7 @@ async function copy(text) {
 
 async function copyWithFeedback(btn, url) {
   const label = btn.dataset.label || (btn.dataset.label = btn.textContent);
-  btn.textContent = await copy(url) ? 'Kopiert' : 'Bitte von Hand kopieren';
+  btn.textContent = await copy(url) ? t('Copied') : t('Please copy it by hand');
   setTimeout(() => { btn.textContent = label; }, 2000);
 }
 
@@ -109,14 +108,14 @@ function render() {
   for (const id of selected) if (!known.has(id)) selected.delete(id);
 
   $('limit').hidden = !data.maxFileSize;
-  $('limit').textContent = `Höchstens ${formatSize(data.maxFileSize)} pro Datei`;
+  $('limit').textContent = t('Up to {size} per file', { size: formatSize(data.maxFileSize) });
   renderFiles();
   $('shares').replaceChildren(...data.shares.map(shareRow));
   $('shares-empty').hidden = data.shares.length > 0;
   renderSelection();
 }
 
-const byName = (a, b) => a.name.localeCompare(b.name, 'de');
+const byName = (a, b) => a.name.localeCompare(b.name, LOCALE);
 // Ignores case and accents, like the search on the public page.
 const searchKey = (text) => text.toLowerCase().normalize('NFD').replace(/\p{Mn}/gu, '').replaceAll('ß', 'ss');
 
@@ -134,7 +133,7 @@ function renderFiles() {
   $('folders').replaceChildren(...folders.map(({ folder, files }) => folderGroup(folder, files, words.length > 0)));
   $('files').replaceChildren(...matches.filter((f) => !names.has(f.folderId)).map(fileRow));
   $('files-empty').hidden = data.files.length > 0 && matches.length > 0;
-  $('files-empty').textContent = data.files.length ? 'Keine Datei gefunden.' : 'Noch keine Dateien. Lade oben die erste hoch.';
+  $('files-empty').textContent = data.files.length ? t('No file found.') : t('No files yet. Upload the first one above.');
 }
 
 function folderGroup(folder, files, searching) {
@@ -142,21 +141,21 @@ function folderGroup(folder, files, searching) {
   // While searching every match is unfolded, which is not the admin's choice.
   if (!searching) group.addEventListener('toggle', () => { if (group.open) openFolders.add(folder.id); else openFolders.delete(folder.id); });
   const actions = el('div', { className: 'buttons' },
-    button('Ordner umbenennen', () => askFolderName('Ordner umbenennen', folder.name, (name) => api('PUT', `/api/folders/${folder.id}`, { name })), `Ordner ${folder.name} umbenennen`),
-    button('Ordner löschen', async () => {
-      if (await confirmDelete('Ordner löschen?', `Der Ordner „${folder.name}“ verschwindet. Die Dateien darin bleiben erhalten und liegen dann in keinem Ordner.`, 'Ordner löschen')) {
+    button(t('Rename folder'), () => askFolderName(t('Rename folder'), folder.name, (name) => api('PUT', `/api/folders/${folder.id}`, { name })), t('Rename folder {name}', { name: folder.name })),
+    button(t('Delete folder'), async () => {
+      if (await confirmDelete(t('Delete folder?'), t('The folder “{name}” will be removed. Its files are kept and will no longer be in a folder.', { name: folder.name }), t('Delete folder'))) {
         await run(() => api('DELETE', `/api/folders/${folder.id}`));
       }
-    }, `Ordner ${folder.name} löschen`));
+    }, t('Delete folder {name}', { name: folder.name })));
   group.append(
-    el('summary', {}, el('span', { className: 'name', textContent: folder.name }), el('span', { className: 'meta', textContent: count(files.length, 'Datei', 'Dateien') })),
+    el('summary', {}, el('span', { className: 'name', textContent: folder.name }), el('span', { className: 'meta', textContent: count(files.length, '{n} file', '{n} files') })),
     el('ul', { className: 'rows' }, ...files.map(fileRow)), actions);
   return group;
 }
 
 function renderSelection() {
   $('selection').hidden = selected.size === 0;
-  $('selection-text').textContent = count(selected.size, 'Datei ausgewählt', 'Dateien ausgewählt');
+  $('selection-text').textContent = count(selected.size, '{n} file selected', '{n} files selected');
 }
 
 function fileRow(file) {
@@ -165,42 +164,42 @@ function fileRow(file) {
     if (box.checked) selected.add(file.id); else selected.delete(file.id);
     renderSelection();
   });
-  const meta = file.missing ? 'Fehlt im Upload-Ordner'
-    : `${formatSize(file.size)} · ${formatDate(file.createdAt)}${file.public ? ' · öffentlich' : ''}`;
-  const publish = button(file.public ? 'Verbergen' : 'Veröffentlichen', () => run(() => api('PUT', `/api/files/${file.id}`, { public: !file.public })),
-    file.public ? `${file.name} nicht mehr auf der Startseite zeigen` : `${file.name} auf der Startseite zeigen`);
-  publish.title = file.public ? 'Nicht mehr auf der Startseite zeigen' : 'Für alle auf der Startseite zeigen';
+  const meta = file.missing ? t('Missing from the upload folder')
+    : `${formatSize(file.size)} · ${formatDate(file.createdAt)}${file.public ? ` · ${t('public')}` : ''}`;
+  const publish = button(file.public ? t('Unpublish') : t('Publish'), () => run(() => api('PUT', `/api/files/${file.id}`, { public: !file.public })),
+    file.public ? t('Remove {name} from the start page', { name: file.name }) : t('Show {name} on the start page', { name: file.name }));
+  publish.title = file.public ? t('Remove from the start page') : t('Show to everyone on the start page');
   const label = el('label', { className: 'main', htmlFor: box.id },
     el('span', { className: 'name', textContent: file.name }),
-    el('span', { className: 'meta', textContent: file.diskName === file.name ? meta : `${meta} · gespeichert als ${file.diskName}` }));
-  const remove = button('Löschen', async () => {
+    el('span', { className: 'meta', textContent: file.diskName === file.name ? meta : `${meta} · ${t('stored as {name}', { name: file.diskName })}` }));
+  const remove = button(t('Delete'), async () => {
     const links = data.shares.filter((s) => s.fileIds.includes(file.id)).length;
-    const text = `„${file.name}“ wird endgültig vom Server gelöscht`
-      + (links ? ` und ist über ${count(links, 'Link', 'Links')} nicht mehr abrufbar.` : '.');
-    if (await confirmDelete('Datei löschen?', text, 'Datei löschen')) await run(() => api('DELETE', `/api/files/${file.id}`));
-  }, `${file.name} löschen`);
+    const text = [t('“{name}” will be permanently deleted from the server.', { name: file.name })];
+    if (links) text.push(count(links, 'It is part of {n} link and will no longer be available there.', 'It is part of {n} links and will no longer be available there.'));
+    if (await confirmDelete(t('Delete file?'), text.join(' '), t('Delete file'))) await run(() => api('DELETE', `/api/files/${file.id}`));
+  }, t('Delete {name}', { name: file.name }));
   return el('li', { className: file.missing ? 'off' : '' }, box, label, el('div', { className: 'buttons' }, ...(file.missing ? [] : [publish]), remove));
 }
 
 function shareRow(share) {
   const files = share.fileIds.map((id) => data.files.find((f) => f.id === id)).filter(Boolean);
-  const name = share.title || (files.length === 1 ? files[0].name : `${files[0]?.name} und ${files.length - 1} weitere`);
+  const name = share.title || (files.length === 1 ? files[0].name : t('{names} and {n} more', { names: files[0]?.name, n: files.length - 1 }));
   const meta = [
-    count(files.length, 'Datei', 'Dateien'),
-    share.expired ? 'abgelaufen' : share.expiresAt ? `bis ${formatDate(share.expiresAt)}` : 'läuft nicht ab',
-    share.hasPassword && 'mit Passwort',
-    count(share.downloads, 'Download', 'Downloads'),
+    count(files.length, '{n} file', '{n} files'),
+    share.expired ? t('expired') : share.expiresAt ? t('until {date}', { date: formatDate(share.expiresAt) }) : t('never expires'),
+    share.hasPassword && t('with password'),
+    count(share.downloads, '{n} download', '{n} downloads'),
   ].filter(Boolean).join(' · ');
   const buttons = el('div', { className: 'buttons' });
   if (!share.expired) {
-    const copyButton = button('Kopieren', () => copyWithFeedback(copyButton, shareUrl(share)), `Link zu ${name} kopieren`);
-    buttons.append(copyButton, button('Öffnen', () => window.open(`/s/${share.id}`, '_blank', 'noopener'), `Link zu ${name} öffnen`));
+    const copyButton = button(t('Copy'), () => copyWithFeedback(copyButton, shareUrl(share)), t('Copy the link to {name}', { name }));
+    buttons.append(copyButton, button(t('Open'), () => window.open(`/s/${share.id}`, '_blank', 'noopener'), t('Open the link to {name}', { name })));
   }
-  buttons.append(button('Löschen', async () => {
-    if (await confirmDelete('Link löschen?', `Der Link zu „${name}“ funktioniert dann nicht mehr. Die Dateien bleiben erhalten.`, 'Link löschen')) {
+  buttons.append(button(t('Delete'), async () => {
+    if (await confirmDelete(t('Delete link?'), t('The link to “{name}” will stop working. The files are kept.', { name }), t('Delete link'))) {
       await run(() => api('DELETE', `/api/shares/${share.id}`));
     }
-  }, `Link zu ${name} löschen`));
+  }, t('Delete the link to {name}', { name })));
   return el('li', { className: share.expired ? 'off' : '' },
     el('div', { className: 'main' }, el('span', { className: 'name', textContent: name }), el('span', { className: 'meta', textContent: meta })), buttons);
 }
@@ -224,9 +223,9 @@ function enqueue(files) {
   for (const file of files) {
     const job = { file, cancelled: false, xhr: null };
     job.bar = el('progress', { max: 1, value: 0 });
-    job.bar.setAttribute('aria-label', `Upload von ${file.name}`);
-    job.meta = el('span', { className: 'meta', textContent: 'Wartet' });
-    job.button = button('Abbrechen', () => cancel(job), `Upload von ${file.name} abbrechen`);
+    job.bar.setAttribute('aria-label', t('Upload of {name}', { name: file.name }));
+    job.meta = el('span', { className: 'meta', textContent: t('Waiting') });
+    job.button = button(t('Cancel'), () => cancel(job), t('Cancel the upload of {name}', { name: file.name }));
     job.row = el('li', {}, el('div', { className: 'main' }, el('span', { className: 'name', textContent: file.name }), job.meta, job.bar), job.button);
     $('uploads').append(job.row);
     queue.push(job);
@@ -257,7 +256,7 @@ async function work() {
       job.bar.remove();
       job.meta.textContent = err.message;
       job.meta.className = 'meta error';
-      job.button.textContent = 'Ausblenden';
+      job.button.textContent = t('Dismiss');
       job.button.removeAttribute('aria-label');
     }
   }
@@ -282,7 +281,7 @@ async function upload(job) {
         if (job.cancelled) break;
         const temporary = !err.status || err.status === 409 || err.status === 400 || (err.status >= 502 && err.status <= 504);
         if (!temporary || ++failures > 8) throw err;
-        job.meta.textContent = 'Verbindung unterbrochen, neuer Versuch …';
+        job.meta.textContent = t('Connection lost, trying again …');
         await sleep(Math.min(1000 * 2 ** (failures - 1), 15000));
         try {
           offset = (await api('GET', path)).offset;
@@ -295,7 +294,7 @@ async function upload(job) {
       discard();
       return null;
     }
-    job.meta.textContent = 'Wird gespeichert';
+    job.meta.textContent = t('Saving');
     return await api('POST', `${path}/complete`);
   } catch (err) {
     discard();
@@ -305,7 +304,7 @@ async function upload(job) {
 
 function progress(job, sent) {
   job.bar.value = sent / job.file.size;
-  job.meta.textContent = `${formatSize(sent)} von ${formatSize(job.file.size)}`;
+  job.meta.textContent = t('{sent} of {total}', { sent: formatSize(sent), total: formatSize(job.file.size) });
 }
 
 // XMLHttpRequest, because fetch cannot report upload progress.
@@ -321,7 +320,7 @@ function sendChunk(job, url, blob, onprogress) {
       try { body = JSON.parse(xhr.responseText); } catch { /* an error page of a proxy */ }
       try { resolve(checkStatus(xhr.status, body)); } catch (err) { reject(err); }
     };
-    xhr.onerror = xhr.onabort = () => reject(new Error('Die Verbindung wurde unterbrochen oder die Datei ist nicht lesbar.'));
+    xhr.onerror = xhr.onabort = () => reject(new Error(t('The connection was lost or the file cannot be read.')));
     xhr.send(blob);
   });
 }
@@ -354,7 +353,7 @@ addEventListener('drop', (e) => {
   $('drop').classList.remove('over');
   const items = [...e.dataTransfer.items].filter((i) => i.kind === 'file');
   const folders = items.filter((i) => i.webkitGetAsEntry?.()?.isDirectory);
-  showProblem(folders.length ? new Error('Ordner können nicht hochgeladen werden. Bitte die Dateien darin auswählen oder den Ordner vorher packen.') : null);
+  showProblem(folders.length ? new Error(t('Folders cannot be uploaded. Select the files inside or pack the folder first.')) : null);
   enqueue(items.filter((i) => !folders.includes(i)).map((i) => i.getAsFile()).filter(Boolean));
 });
 addEventListener('beforeunload', (e) => { if (uploading) e.preventDefault(); });
@@ -371,7 +370,7 @@ $('selection-share').addEventListener('click', () => {
   $('custom-expiry').hidden = true;
   form.querySelector('.error').hidden = true;
   const names = data.files.filter((f) => selected.has(f.id)).map((f) => f.name);
-  $('share-files').textContent = names.length > 3 ? `${names.slice(0, 2).join(', ')} und ${names.length - 2} weitere` : names.join(', ');
+  $('share-files').textContent = names.length > 3 ? t('{names} and {n} more', { names: names.slice(0, 2).join(', '), n: names.length - 2 }) : names.join(', ');
   $('share-dialog').showModal();
 });
 for (const b of document.querySelectorAll('[data-close]')) b.addEventListener('click', () => b.closest('dialog').close());
@@ -401,8 +400,8 @@ form.addEventListener('submit', async (e) => {
     $('share-url').value = url;
     const local = ['localhost', '127.0.0.1', '[::1]'].includes(new URL(url).hostname);
     const hints = [];
-    if (local) hints.push('Dieser Link funktioniert nur auf diesem Computer. Trage in der .env unter BASE_URL die Adresse ein, unter der andere den Server erreichen.');
-    if (share.hasPassword) hints.push('Das Passwort steht nicht im Link. Schick es am besten auf einem anderen Weg.');
+    if (local) hints.push(t('This link only works on this computer. Set BASE_URL to the address at which others can reach the server.'));
+    if (share.hasPassword) hints.push(t('The password is not part of the link. It is best to send it another way.'));
     $('share-hint').textContent = hints.join(' ');
     $('share-hint').hidden = hints.length === 0;
     form.hidden = true;
@@ -449,7 +448,7 @@ function askFolderName(title, current, save) {
   $('name-dialog').showModal();
   nameForm.folderName.select();
 }
-$('folder-new').addEventListener('click', () => askFolderName('Neuer Ordner', '', async (name) => {
+$('folder-new').addEventListener('click', () => askFolderName(t('New folder'), '', async (name) => {
   openFolders.add((await api('POST', '/api/folders', { name })).id);
 }));
 nameForm.addEventListener('submit', (e) => {
@@ -471,9 +470,9 @@ $('selection-move').addEventListener('click', () => {
   moveForm.reset();
   moveForm.querySelector('.error').hidden = true;
   const option = (value, textContent) => el('option', { value, textContent });
-  moveForm.folder.replaceChildren(...data.folders.toSorted(byName).map((f) => option(f.id, f.name)), option(NEW_FOLDER, 'Neuer Ordner …'));
-  if (files.some((f) => f.folderId)) moveForm.folder.append(option('', 'Kein Ordner'));
-  $('move-files').textContent = files.length === 1 ? files[0].name : `${files.length} Dateien`;
+  moveForm.folder.replaceChildren(...data.folders.toSorted(byName).map((f) => option(f.id, f.name)), option(NEW_FOLDER, t('New folder …')));
+  if (files.some((f) => f.folderId)) moveForm.folder.append(option('', t('No folder')));
+  $('move-files').textContent = files.length === 1 ? files[0].name : count(files.length, '{n} file', '{n} files');
   $('move-publish').hidden = files.every((f) => f.public);
   updateMoveForm();
   $('move-dialog').showModal();

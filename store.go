@@ -84,7 +84,7 @@ func openStore(path string) (*store, error) {
 		return nil, err
 	}
 	if err := json.Unmarshal(b, s.cur); err != nil {
-		return nil, fmt.Errorf("%s ist beschädigt: %w", path, err)
+		return nil, fmt.Errorf("%s is damaged: %w", path, err)
 	}
 	return s, nil
 }

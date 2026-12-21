@@ -18,12 +18,12 @@ form.addEventListener('submit', async (event) => {
         return;
       }
       // With an https BASE_URL the browser only keeps the login on https.
-      error.textContent = 'Der Browser hat die Anmeldung nicht gespeichert. Öffne die Verwaltung über die https-Adresse.';
+      error.textContent = t('The browser did not keep the sign-in. Open the admin page at its https address.');
     } else {
-      error.textContent = (await res.json()).error;
+      error.textContent = t((await res.json()).error);
     }
   } catch {
-    error.textContent = 'Der Server ist nicht erreichbar.';
+    error.textContent = t('The server cannot be reached.');
   }
   error.hidden = false;
   button.disabled = false;

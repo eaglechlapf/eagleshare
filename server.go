@@ -24,7 +24,7 @@ import (
 //go:embed web
 var webFS embed.FS
 
-var errNotFound = errors.New("nicht gefunden")
+var errNotFound = errors.New("not found")
 
 const (
 	adminCookie  = "eagleshare_admin"
@@ -34,7 +34,7 @@ const (
 type app struct {
 	cfg       config
 	store     *store
-	templates *template.Template
+	templates map[string]*template.Template // by language
 	sessions  *sessions
 	unlockKey []byte
 
@@ -58,8 +58,7 @@ func newApp(cfg config, st *store) (*app, error) {
 	if err != nil {
 		return nil, err
 	}
-	asset := func(name string) string { return "/static/" + version + "/" + name }
-	tpl, err := template.New("").Funcs(template.FuncMap{"asset": asset, "size": formatSize, "date": formatDate}).ParseFS(webFS, "web/templates/*.html")
+	tpl, err := parseTemplates(version)
 	if err != nil {
 		return nil, err
 	}
@@ -170,7 +169,7 @@ func (a *app) handler() http.Handler {
 	admin("DELETE /api/files/{id}", a.handleFileDelete)
 	admin("POST /api/shares", a.handleShareCreate)
 	admin("DELETE /api/shares/{id}", a.handleShareDelete)
-	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) { a.renderUnavailable(w) })
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) { a.renderUnavailable(w, r) })
 	return a.securityHeaders(mux)
 }
 
@@ -179,7 +178,7 @@ func (a *app) handler() http.Handler {
 func requireHeader(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("X-EagleShare") == "" {
-			writeError(w, http.StatusForbidden, "Anfrage abgelehnt.")
+			writeError(w, http.StatusForbidden, "Request refused.")
 			return
 		}
 		next.ServeHTTP(w, r)
@@ -194,7 +193,7 @@ func (a *app) isAdmin(r *http.Request) bool {
 func (a *app) requireAdmin(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !a.isAdmin(r) {
-			writeError(w, http.StatusUnauthorized, "Bitte neu anmelden.")
+			writeError(w, http.StatusUnauthorized, "Please sign in again.")
 			return
 		}
 		next.ServeHTTP(w, r)
@@ -208,24 +207,24 @@ func newestFirst(files []fileView) {
 func (a *app) handlePublicFile(w http.ResponseWriter, r *http.Request) {
 	f, ok := a.store.snapshot().file(r.PathValue("file"))
 	if !ok || !f.Public || !a.serveFile(w, r, f) {
-		a.renderUnavailable(w)
+		a.renderUnavailable(w, r)
 	}
 }
 
 func (a *app) handleAdmin(w http.ResponseWriter, r *http.Request) {
 	if a.isAdmin(r) {
-		a.render(w, http.StatusOK, "admin.html", nil)
+		a.render(w, r, http.StatusOK, "admin.html", nil)
 		return
 	}
-	a.render(w, http.StatusOK, "login.html", nil)
+	a.render(w, r, http.StatusOK, "login.html", nil)
 }
 
 func (a *app) handleLogin(w http.ResponseWriter, r *http.Request) {
 	key, ok := a.allowLogin(r)
 	if !ok {
-		log.Printf("Anmeldung gesperrt nach zu vielen Versuchen: %s", key)
+		log.Printf("Sign-in blocked after too many attempts: %s", key)
 		w.Header().Set("Retry-After", "300")
-		writeError(w, http.StatusTooManyRequests, "Zu viele Versuche. Bitte in 5 Minuten noch einmal probieren.")
+		writeError(w, http.StatusTooManyRequests, "Too many attempts. Please try again in 5 minutes.")
 		return
 	}
 	var in struct {
@@ -235,12 +234,12 @@ func (a *app) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !equalSecret(in.Password, a.cfg.AdminPassword) {
-		log.Printf("Fehlgeschlagene Anmeldung von %s", key)
-		writeError(w, http.StatusUnauthorized, "Das Passwort stimmt nicht.")
+		log.Printf("Failed sign-in from %s", key)
+		writeError(w, http.StatusUnauthorized, "Wrong password.")
 		return
 	}
 	a.loginLimit.clear(key)
-	log.Printf("Admin angemeldet: %s", key)
+	log.Printf("Admin signed in: %s", key)
 	a.setCookie(w, r, deviceCookie, a.deviceToken(randomID()), "/api/login", http.SameSiteStrictMode, deviceLifetime)
 	a.setCookie(w, r, adminCookie, a.sessions.create(), "/", http.SameSiteStrictMode, sessionLifetime)
 	w.WriteHeader(http.StatusNoContent)
@@ -304,17 +303,21 @@ func (a *app) handleState(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"files": files, "shares": shares, "folders": append([]folder{}, s.Folders...), "baseUrl": a.cfg.BaseURL, "maxFileSize": a.cfg.MaxFileSize})
 }
 
-func (a *app) render(w http.ResponseWriter, status int, name string, data any) {
+func (a *app) render(w http.ResponseWriter, r *http.Request, status int, name string, data any) {
+	if a.switchLanguage(w, r) {
+		return
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Vary", "Accept-Language, Cookie")
 	w.WriteHeader(status)
-	if err := a.templates.ExecuteTemplate(w, name, data); err != nil {
-		log.Printf("Seite %s: %v", name, err)
+	if err := a.templates[language(r)].ExecuteTemplate(w, name, data); err != nil {
+		log.Printf("Page %s: %v", name, err)
 	}
 }
 
 func readJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(dst); err != nil {
-		writeError(w, http.StatusBadRequest, "Die Anfrage war ungültig.")
+		writeError(w, http.StatusBadRequest, "The request was invalid.")
 		return false
 	}
 	return true

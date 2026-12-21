@@ -41,7 +41,7 @@ func randomID() string { return strings.ToLower(rand.Text()) }
 var (
 	hashSlots = make(chan struct{}, 2)
 	hashQueue = make(chan struct{}, maxHashWaiting)
-	errBusy   = errors.New("zu viele Passwortprüfungen gleichzeitig")
+	errBusy   = errors.New("too many password checks at the same time")
 )
 
 func derive(ctx context.Context, password string, salt []byte, iterations int) ([]byte, error) {
@@ -74,7 +74,7 @@ func hashPassword(ctx context.Context, password string) (string, error) {
 func verifyPassword(ctx context.Context, hash, password string) (bool, error) {
 	parts := strings.Split(hash, "$")
 	if len(parts) != 4 || parts[0] != "pbkdf2-sha256" {
-		return false, errors.New("unbekanntes Passwort-Format")
+		return false, errors.New("unknown password format")
 	}
 	iterations, err := strconv.Atoi(parts[1])
 	if err != nil {
@@ -211,8 +211,8 @@ func (a *app) clientKey(r *http.Request) string {
 			}
 		} else {
 			a.proxyHint.Do(func() {
-				log.Print("HINWEIS: Eine Anfrage enthielt X-Forwarded-For, das ohne TRUST_PROXY ignoriert wird. " +
-					"Setze TRUST_PROXY=true nur, wenn EagleShare ausschließlich über einen Reverse Proxy erreichbar ist.")
+				log.Print("NOTE: A request carried X-Forwarded-For, which is ignored without TRUST_PROXY. " +
+					"Set TRUST_PROXY=true only if EagleShare can be reached through a reverse proxy and in no other way.")
 			})
 		}
 	}

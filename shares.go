@@ -3,7 +3,6 @@ package main
 import (
 	"archive/zip"
 	"errors"
-	"fmt"
 	"io"
 	"log"
 	"mime"
@@ -32,16 +31,16 @@ func (a *app) handleShareCreate(w http.ResponseWriter, r *http.Request) {
 	in.Title = strings.TrimSpace(in.Title)
 	switch {
 	case len(in.FileIDs) == 0:
-		writeError(w, http.StatusBadRequest, "Bitte mindestens eine Datei auswählen.")
+		writeError(w, http.StatusBadRequest, "Please select at least one file.")
 		return
 	case utf8.RuneCountInString(in.Title) > maxTitle:
-		writeError(w, http.StatusBadRequest, "Der Titel ist zu lang.")
+		writeError(w, http.StatusBadRequest, "The title is too long.")
 		return
 	case len(in.Password) > maxSharePassword:
-		writeError(w, http.StatusBadRequest, "Das Passwort ist zu lang.")
+		writeError(w, http.StatusBadRequest, "The password is too long.")
 		return
 	case in.ExpiresAt != nil && !in.ExpiresAt.After(time.Now()):
-		writeError(w, http.StatusBadRequest, "Das Ablaufdatum muss in der Zukunft liegen.")
+		writeError(w, http.StatusBadRequest, "The expiry date must be in the future.")
 		return
 	}
 	sh := share{ID: randomID(), Title: in.Title, CreatedAt: time.Now().UTC(), ExpiresAt: in.ExpiresAt}
@@ -55,7 +54,7 @@ func (a *app) handleShareCreate(w http.ResponseWriter, r *http.Request) {
 	if in.Password != "" {
 		hash, err := hashPassword(r.Context(), in.Password)
 		if err != nil {
-			writeError(w, http.StatusInternalServerError, "Das Passwort konnte nicht gespeichert werden.")
+			writeError(w, http.StatusInternalServerError, "The password could not be saved.")
 			return
 		}
 		sh.PasswordHash = hash
@@ -70,7 +69,7 @@ func (a *app) handleShareCreate(w http.ResponseWriter, r *http.Request) {
 		return nil
 	})
 	if errors.Is(err, errNotFound) {
-		writeError(w, http.StatusConflict, "Eine der Dateien existiert nicht mehr.")
+		writeError(w, http.StatusConflict, "One of the files no longer exists.")
 		return
 	}
 	if err != nil {
@@ -114,14 +113,14 @@ func (a *app) findShare(w http.ResponseWriter, r *http.Request) (*state, share, 
 	s := a.store.snapshot()
 	sh, ok := s.share(r.PathValue("share"))
 	if !ok || sh.expired(time.Now()) {
-		a.renderUnavailable(w)
+		a.renderUnavailable(w, r)
 		return nil, share{}, false
 	}
 	return s, sh, true
 }
 
-func (a *app) renderUnavailable(w http.ResponseWriter) {
-	a.render(w, http.StatusNotFound, "unavailable.html", nil)
+func (a *app) renderUnavailable(w http.ResponseWriter, r *http.Request) {
+	a.render(w, r, http.StatusNotFound, "unavailable.html", nil)
 }
 
 func (a *app) handleSharePage(w http.ResponseWriter, r *http.Request) {
@@ -131,7 +130,7 @@ func (a *app) handleSharePage(w http.ResponseWriter, r *http.Request) {
 	}
 	if !a.unlocked(r, sh) {
 		// Title and files stay hidden until the password is right.
-		a.render(w, http.StatusOK, "password.html", sharePage{ID: sh.ID})
+		a.render(w, r, http.StatusOK, "password.html", sharePage{ID: sh.ID})
 		return
 	}
 	page := sharePage{ID: sh.ID, Title: sh.Title, ExpiresAt: sh.ExpiresAt}
@@ -145,7 +144,7 @@ func (a *app) handleSharePage(w http.ResponseWriter, r *http.Request) {
 			page.Files = append(page.Files, v)
 		}
 	}
-	a.render(w, http.StatusOK, "share.html", page)
+	a.render(w, r, http.StatusOK, "share.html", page)
 }
 
 func (a *app) handleShareUnlock(w http.ResponseWriter, r *http.Request) {
@@ -157,7 +156,7 @@ func (a *app) handleShareUnlock(w http.ResponseWriter, r *http.Request) {
 		key := a.clientKey(r) + " " + sh.ID
 		if !a.shareLimit.allow(key) {
 			w.Header().Set("Retry-After", "300")
-			a.render(w, http.StatusTooManyRequests, "password.html", sharePage{ID: sh.ID, Error: "Zu viele Versuche. Bitte in 5 Minuten noch einmal probieren."})
+			a.render(w, r, http.StatusTooManyRequests, "password.html", sharePage{ID: sh.ID, Error: "Too many attempts. Please try again in 5 minutes."})
 			return
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, 8<<10)
@@ -168,14 +167,14 @@ func (a *app) handleShareUnlock(w http.ResponseWriter, r *http.Request) {
 			if valid, err = verifyPassword(r.Context(), sh.PasswordHash, password); err != nil {
 				if errors.Is(err, errBusy) {
 					w.Header().Set("Retry-After", "5")
-					a.render(w, http.StatusServiceUnavailable, "password.html", sharePage{ID: sh.ID, Error: "Der Server ist gerade ausgelastet. Bitte gleich noch einmal probieren."})
+					a.render(w, r, http.StatusServiceUnavailable, "password.html", sharePage{ID: sh.ID, Error: "The server is busy right now. Please try again in a moment."})
 					return
 				}
-				log.Printf("Passwortprüfung: %v", err)
+				log.Printf("Password check: %v", err)
 			}
 		}
 		if !valid {
-			a.render(w, http.StatusUnauthorized, "password.html", sharePage{ID: sh.ID, Error: "Das Passwort stimmt nicht."})
+			a.render(w, r, http.StatusUnauthorized, "password.html", sharePage{ID: sh.ID, Error: "Wrong password."})
 			return
 		}
 		a.shareLimit.clear(key)
@@ -216,7 +215,7 @@ func (a *app) handleShareFile(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	a.renderUnavailable(w)
+	a.renderUnavailable(w, r)
 }
 
 // serveFile sends a file as a download. It reports false, with nothing sent
@@ -224,7 +223,7 @@ func (a *app) handleShareFile(w http.ResponseWriter, r *http.Request) {
 func (a *app) serveFile(w http.ResponseWriter, r *http.Request, f file) bool {
 	h, info, err := a.openFile(f)
 	if err != nil {
-		log.Printf("Datei %q: %v", f.DiskName, err)
+		log.Printf("File %q: %v", f.DiskName, err)
 		return false
 	}
 	defer h.Close()
@@ -255,7 +254,7 @@ func (a *app) handleShareZip(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		if err := a.addToZip(z, f, used); err != nil {
-			log.Printf("ZIP mit %q abgebrochen: %v", f.DiskName, err)
+			log.Printf("ZIP with %q aborted: %v", f.DiskName, err)
 			// Cut the connection, so the browser reports a failed download
 			// instead of leaving a broken archive that looks complete.
 			panic(http.ErrAbortHandler)
@@ -269,7 +268,7 @@ func (a *app) handleShareZip(w http.ResponseWriter, r *http.Request) {
 func (a *app) addToZip(z *zip.Writer, f file, used map[string]bool) error {
 	h, info, err := a.openFile(f)
 	if err != nil {
-		log.Printf("Datei %q fehlt im ZIP: %v", f.DiskName, err)
+		log.Printf("File %q is missing from the ZIP: %v", f.DiskName, err)
 		return nil // the page already shows it as unavailable
 	}
 	defer h.Close()
@@ -323,7 +322,7 @@ func (a *app) flushDownloads() {
 		return nil
 	})
 	if err != nil {
-		log.Printf("Downloads nicht gezählt: %v", err)
+		log.Printf("Downloads not counted: %v", err)
 		return
 	}
 	clear(a.downloads)
@@ -344,18 +343,3 @@ func (i idleWriter) Write(p []byte) (int, error) {
 	i.rc.SetWriteDeadline(time.Now().Add(downloadIdle))
 	return i.ResponseWriter.Write(p)
 }
-
-func formatSize(n int64) string {
-	units := []string{"B", "KB", "MB", "GB", "TB"}
-	v, i := float64(n), 0
-	for v >= 1000 && i < len(units)-1 {
-		v /= 1000
-		i++
-	}
-	if i == 0 {
-		return fmt.Sprintf("%d\u00a0B", n)
-	}
-	return strings.Replace(fmt.Sprintf("%.1f\u00a0%s", v, units[i]), ".", ",", 1)
-}
-
-func formatDate(t time.Time) string { return t.Local().Format("02.01.2006, 15:04 Uhr") }

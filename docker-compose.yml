@@ -8,7 +8,7 @@ x-hardening: &hardening
 
 x-volumes: &volumes
   - type: bind
-    source: ${UPLOAD_PATH:?Bitte UPLOAD_PATH in der .env setzen}
+    source: ${UPLOAD_PATH:?please set UPLOAD_PATH}
     target: /data
     bind:
       create_host_path: true
@@ -52,7 +52,7 @@ services:
     ports:
       - "${BIND_ADDRESS:-0.0.0.0}:${PORT:-28200}:28200"
     environment:
-      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?Bitte ADMIN_PASSWORD in der .env setzen}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?please set ADMIN_PASSWORD}
       BASE_URL: ${BASE_URL:-}
       GOMEMLIMIT: 400MiB
       MAX_FILE_SIZE: ${MAX_FILE_SIZE:-}

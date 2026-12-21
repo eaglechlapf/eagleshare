@@ -1,18 +1,18 @@
-{{template "head"}}{{$one := eq (len .Files) 1}}<title>{{if .Title}}{{.Title}}{{else if $one}}{{(index .Files 0).Name}}{{else}}{{len .Files}} Dateien{{end}} – EagleShare</title>
+{{template "head"}}{{$one := eq (len .Files) 1}}{{$title := .Title}}{{if not $title}}{{if $one}}{{$title = (index .Files 0).Name}}{{else}}{{$title = count (len .Files) "{n} file for you" "{n} files for you"}}{{end}}{{end}}<title>{{$title}} – EagleShare</title>
 </head>
 <body class="centered">
-<header class="top">{{template "brand"}}{{template "theme"}}</header>
+<header class="top">{{template "brand"}}<div class="actions">{{template "language" ""}}{{template "theme"}}</div></header>
 <main class="share">
-  <h1>{{if .Title}}{{.Title}}{{else if $one}}{{(index .Files 0).Name}}{{else}}{{len .Files}} Dateien für dich{{end}}</h1>
-  <p class="lead">{{if not $one}}{{len .Files}} Dateien, {{end}}{{size .Total}}{{with .ExpiresAt}}<span class="nowrap"> · verfügbar bis {{date .}}</span>{{end}}</p>
+  <h1>{{$title}}</h1>
+  <p class="lead">{{if not $one}}{{count (len .Files) "{n} file" "{n} files"}}, {{end}}{{size .Total}}{{with .ExpiresAt}}<span class="nowrap"> · {{t "available until {date}" "date" (date .)}}</span>{{end}}</p>
   {{if .Available}}
-  {{if $one}}<a class="button primary large" href="/s/{{.ID}}/file/{{(index .Files 0).ID}}" download>{{template "download-icon"}}Herunterladen</a>
-  {{else}}<a class="button primary large" href="/s/{{.ID}}/zip" download>{{template "download-icon"}}Alle als ZIP herunterladen</a>{{end}}
-  {{else}}<p class="error">{{if $one}}Diese Datei ist{{else}}Diese Dateien sind{{end}} zurzeit nicht verfügbar.</p>{{end}}
+  {{if $one}}<a class="button primary large" href="/s/{{.ID}}/file/{{(index .Files 0).ID}}" download>{{template "download-icon"}}{{t "Download"}}</a>
+  {{else}}<a class="button primary large" href="/s/{{.ID}}/zip" download>{{template "download-icon"}}{{t "Download all as ZIP"}}</a>{{end}}
+  {{else}}<p class="error">{{if $one}}{{t "This file is not available right now."}}{{else}}{{t "These files are not available right now."}}{{end}}</p>{{end}}
   {{if or .Title (not $one)}}
   <ul class="files">
     {{range .Files}}<li>
-      {{if .Missing}}<div class="file">{{template "file-icon" .Icon}}<span class="name">{{.Name}}</span><span class="meta">Nicht verfügbar</span></div>
+      {{if .Missing}}<div class="file">{{template "file-icon" .Icon}}<span class="name">{{.Name}}</span><span class="meta">{{t "Not available"}}</span></div>
       {{else}}<a class="file" href="/s/{{$.ID}}/file/{{.ID}}" download>{{template "file-icon" .Icon}}<span class="name">{{.Name}}</span><span class="meta">{{size .Size}}</span>{{template "download-icon"}}</a>{{end}}
     </li>{{end}}
   </ul>

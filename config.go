@@ -39,19 +39,19 @@ func loadConfig() (config, error) {
 		cfg.AdminPassword = strings.TrimRight(string(b), "\r\n")
 	}
 	if utf8.RuneCountInString(cfg.AdminPassword) < minAdminPassword {
-		return cfg, fmt.Errorf("ADMIN_PASSWORD muss mindestens %d Zeichen lang sein", minAdminPassword)
+		return cfg, fmt.Errorf("ADMIN_PASSWORD must be at least %d characters long", minAdminPassword)
 	}
 	if raw := strings.TrimRight(os.Getenv("BASE_URL"), "/"); raw != "" {
 		u, err := url.Parse(raw)
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.Path != "" || u.RawQuery != "" || u.User != nil {
-			return cfg, errors.New("BASE_URL muss so aussehen: https://dateien.example.com")
+			return cfg, errors.New("BASE_URL must look like https://files.example.com")
 		}
 		cfg.BaseURL = raw
 	}
 	if raw := os.Getenv("TRUST_PROXY"); raw != "" {
 		v, err := strconv.ParseBool(raw)
 		if err != nil {
-			return cfg, errors.New("TRUST_PROXY muss true oder false sein")
+			return cfg, errors.New("TRUST_PROXY must be true or false")
 		}
 		cfg.TrustProxy = v
 	}
@@ -75,7 +75,7 @@ func parseSize(raw string) (int64, error) {
 	}
 	m := sizePattern.FindStringSubmatch(raw)
 	if m == nil {
-		return 0, fmt.Errorf("%q ist keine gültige Größe, richtig ist zum Beispiel 500MB oder 2GB", raw)
+		return 0, fmt.Errorf("%q is not a valid size, use for example 500MB or 2GB", raw)
 	}
 	n, err := strconv.ParseFloat(strings.Replace(m[1], ",", ".", 1), 64)
 	if err != nil {
@@ -99,7 +99,7 @@ func envInt(key string, fallback int) (int, error) {
 	}
 	v, err := strconv.Atoi(raw)
 	if err != nil || v < 0 {
-		return 0, fmt.Errorf("%s muss eine Zahl sein", key)
+		return 0, fmt.Errorf("%s must be a number", key)
 	}
 	return v, nil
 }

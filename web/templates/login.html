@@ -1,18 +1,18 @@
-{{template "head"}}<title>Anmelden – EagleShare</title>
-<script src="{{asset "login.js"}}" defer></script>
+{{template "head"}}<title>{{t "Sign in"}} – EagleShare</title>
+{{template "messages"}}<script src="{{asset "login.js"}}" defer></script>
 </head>
 <body class="centered">
-<header class="top">{{template "brand"}}{{template "theme"}}</header>
+<header class="top">{{template "brand"}}<div class="actions">{{template "language" ""}}{{template "theme"}}</div></header>
 <main class="narrow">
-  <h1>Anmelden</h1>
+  <h1>{{t "Sign in"}}</h1>
   <form id="login" class="stack">
-    <label>Admin-Passwort
+    <label>{{t "Admin password"}}
       <input type="password" name="password" autocomplete="current-password" required autofocus>
     </label>
     <p class="error" role="alert" hidden></p>
-    <button class="primary">Anmelden</button>
+    <button class="primary">{{t "Sign in"}}</button>
   </form>
-  <noscript><p class="error">Für die Verwaltung muss JavaScript aktiv sein.</p></noscript>
+  <noscript><p class="error">{{t "The admin page needs JavaScript."}}</p></noscript>
 </main>
 </body>
 </html>

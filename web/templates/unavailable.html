@@ -1,10 +1,10 @@
-{{template "head"}}<title>Link nicht verfügbar – EagleShare</title>
+{{template "head"}}<title>{{t "Link not available"}} – EagleShare</title>
 </head>
 <body class="centered">
-<header class="top">{{template "brand"}}{{template "theme"}}</header>
+<header class="top">{{template "brand"}}<div class="actions">{{template "language" ""}}{{template "theme"}}</div></header>
 <main class="narrow">
-  <h1>Dieser Link ist nicht verfügbar</h1>
-  <p class="lead">Er ist abgelaufen, wurde gelöscht oder ist unvollständig. Frag die Person, die ihn dir geschickt hat, nach einem neuen Link.</p>
+  <h1>{{t "This link is not available"}}</h1>
+  <p class="lead">{{t "It has expired, was deleted or is incomplete. Ask the person who sent it to you for a new one."}}</p>
 </main>
 </body>
 </html>

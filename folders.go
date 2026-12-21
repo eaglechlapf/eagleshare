@@ -18,7 +18,7 @@ const (
 	maxQuery      = 100
 )
 
-var errNameTaken = errors.New("Name schon vergeben")
+var errNameTaken = errors.New("name already taken")
 
 func (s *state) folder(id string) (folder, bool) {
 	for _, f := range s.Folders {
@@ -191,15 +191,15 @@ func readFolderName(w http.ResponseWriter, r *http.Request) (string, bool) {
 }
 
 func writeBadFolderName(w http.ResponseWriter) {
-	writeError(w, http.StatusBadRequest, "Der Ordner braucht einen Namen mit höchstens 80 Zeichen.")
+	writeError(w, http.StatusBadRequest, "A folder needs a name of up to 80 characters.")
 }
 
 func writeFolderError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, errNameTaken):
-		writeError(w, http.StatusConflict, "Es gibt schon einen Ordner mit diesem Namen.")
+		writeError(w, http.StatusConflict, "There is already a folder with this name.")
 	case errors.Is(err, errNotFound):
-		writeError(w, http.StatusNotFound, "Dieser Ordner existiert nicht mehr.")
+		writeError(w, http.StatusNotFound, "This folder no longer exists.")
 	default:
 		writeDiskError(w, err)
 	}
@@ -239,7 +239,7 @@ func (a *app) publicFiles(s *state, match func(file) bool) []fileView {
 func (a *app) handleHome(w http.ResponseWriter, r *http.Request) {
 	s := a.store.snapshot()
 	if query := strings.TrimSpace(r.URL.Query().Get("q")); query != "" {
-		a.renderSearch(w, s, query)
+		a.renderSearch(w, r, s, query)
 		return
 	}
 	var page publicPage
@@ -260,7 +260,7 @@ func (a *app) handleHome(w http.ResponseWriter, r *http.Request) {
 	sort.Slice(page.Folders, func(i, j int) bool {
 		return searchKey(page.Folders[i].Name) < searchKey(page.Folders[j].Name)
 	})
-	a.render(w, http.StatusOK, "home.html", page)
+	a.render(w, r, http.StatusOK, "home.html", page)
 }
 
 func (a *app) handlePublicFolder(w http.ResponseWriter, r *http.Request) {
@@ -268,17 +268,17 @@ func (a *app) handlePublicFolder(w http.ResponseWriter, r *http.Request) {
 	folder, ok := s.folder(r.PathValue("folder"))
 	files := a.publicFiles(s, func(f file) bool { return ok && f.FolderID == folder.ID })
 	if len(files) == 0 {
-		a.renderUnavailable(w)
+		a.renderUnavailable(w, r)
 		return
 	}
-	a.render(w, http.StatusOK, "home.html", publicPage{Folder: &publicFolder{folder.ID, folder.Name, len(files)}, Files: files})
+	a.render(w, r, http.StatusOK, "home.html", publicPage{Folder: &publicFolder{folder.ID, folder.Name, len(files)}, Files: files})
 }
 
 // renderSearch finds files whose name or folder contains every word.
-func (a *app) renderSearch(w http.ResponseWriter, s *state, query string) {
+func (a *app) renderSearch(w http.ResponseWriter, r *http.Request, s *state, query string) {
 	query = strings.ToValidUTF8(query, "")
-	if r := []rune(query); len(r) > maxQuery {
-		query = string(r[:maxQuery])
+	if runes := []rune(query); len(runes) > maxQuery {
+		query = string(runes[:maxQuery])
 	}
 	folders := map[string]string{}
 	for _, f := range s.Folders {
@@ -297,7 +297,7 @@ func (a *app) renderSearch(w http.ResponseWriter, s *state, query string) {
 	for i := range files {
 		files[i].Folder = folders[files[i].FolderID]
 	}
-	a.render(w, http.StatusOK, "home.html", publicPage{Query: query, Files: files})
+	a.render(w, r, http.StatusOK, "home.html", publicPage{Query: query, Files: files})
 }
 
 // macOS writes "ä" as "a" plus a separate accent. Dropping the separate accents

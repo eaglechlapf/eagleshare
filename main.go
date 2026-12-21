@@ -32,10 +32,10 @@ func main() {
 	case "healthcheck":
 		err = healthcheck()
 	default:
-		err = fmt.Errorf("unbekannter Befehl %q (erlaubt: serve, init, healthcheck)", command)
+		err = fmt.Errorf("unknown command %q (use serve, init or healthcheck)", command)
 	}
 	if err != nil {
-		log.Fatalf("FEHLER: %v", err)
+		log.Fatalf("ERROR: %v", err)
 	}
 }
 
@@ -85,7 +85,7 @@ func serve() error {
 			srv.Close()
 		}
 	}()
-	log.Printf("EagleShare läuft auf %s, Dateien liegen in %s", cfg.Listen, cfg.UploadDir)
+	log.Printf("EagleShare is running on %s, files are stored in %s", cfg.Listen, cfg.UploadDir)
 	if err := srv.Serve(limitListener(listener, maxConnections, maxPerClient)); !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
@@ -97,9 +97,9 @@ func serve() error {
 func checkWritable(dir string) error {
 	f, err := os.CreateTemp(dir, ".eagleshare-test-*")
 	if err != nil {
-		return fmt.Errorf("in %s kann nicht geschrieben werden (Benutzer %d:%d). "+
-			"Unter Linux muss der Ordner auf dem Host diesem Benutzer gehören, oder PUID und PGID in der .env "+
-			"müssen zum Besitzer des Ordners passen: %w", dir, os.Getuid(), os.Getgid(), err)
+		return fmt.Errorf("cannot write to %s as user %d:%d. "+
+			"On Linux the folder on the host must belong to this user, or PUID and PGID "+
+			"must match the owner of the folder: %w", dir, os.Getuid(), os.Getgid(), err)
 	}
 	f.Close()
 	return os.Remove(f.Name())
@@ -118,7 +118,7 @@ func initVolumes() error {
 		return err
 	}
 	if uid == 0 || gid == 0 {
-		return errors.New("PUID und PGID dürfen nicht 0 (root) sein")
+		return errors.New("PUID and PGID must not be 0 (root)")
 	}
 	uploads, config := envOr("UPLOAD_DIR", "/data"), envOr("CONFIG_DIR", "/config")
 	if err := os.Lchown(config, uid, gid); err != nil {
@@ -131,7 +131,7 @@ func initVolumes() error {
 	}
 	entries, err := os.ReadDir(uploads)
 	if err != nil {
-		log.Printf("Upload-Ordner bleibt unverändert: %v", err)
+		log.Printf("Upload folder left unchanged: %v", err)
 		return nil
 	}
 	info, err := os.Stat(uploads)
@@ -144,7 +144,7 @@ func initVolumes() error {
 	}
 	if err := os.Lchown(uploads, uid, gid); err != nil {
 		// Network drives and Windows folders may not support owners at all.
-		log.Printf("Besitzer des Upload-Ordners nicht geändert: %v", err)
+		log.Printf("Owner of the upload folder not changed: %v", err)
 	}
 	return nil
 }
@@ -157,7 +157,7 @@ func healthcheck() error {
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
-		return fmt.Errorf("Status %d", res.StatusCode)
+		return fmt.Errorf("status %d", res.StatusCode)
 	}
 	return nil
 }

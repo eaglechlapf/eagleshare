@@ -1,102 +1,105 @@
 # EagleShare
 
-Selbst gehosteter Dienst zum Teilen von Dateien. Du lädst Dateien im Browser hoch und verschickst einen Link. Wer den Link hat, lädt sie ohne Konto herunter.
+English | [Deutsch](README.de.md)
 
-- Links mit einer oder mehreren Dateien, einzeln oder als ZIP
-- Passwort und Ablaufdatum pro Link, beides optional
-- Startseite mit Dateien, die du ausdrücklich veröffentlichst, sortiert in Ordner und mit Suche
-- Große Dateien: Der Upload läuft nach einem Verbindungsabbruch von selbst weiter
-- Heller und dunkler Modus, auch auf dem Handy
-- Die Dateien liegen unter ihrem normalen Namen in einem Ordner deiner Wahl
+A self-hosted service for sharing files. You upload files in the browser and send a link. Anyone with the link can download them without an account.
 
-## Starten
+- Links to one or more files, downloaded one by one or as a ZIP
+- Password and expiry date for each link, both optional
+- Start page with the files you explicitly publish, sorted into folders and searchable
+- Large files: an upload continues by itself after the connection drops
+- Light and dark mode, also on the phone
+- Interface in English or German, depending on the browser's language, with a switch on every page
+- Files are stored under their normal names in a folder of your choice
 
-Du brauchst [Docker](https://docs.docker.com/get-started/get-docker/) mit Compose. Docker Desktop bringt beides mit.
+## Getting started
 
-1. Repository herunterladen und in den Ordner wechseln.
-2. `.env.example` als `.env` kopieren.
-3. In der `.env` mindestens diese beiden Werte setzen:
+You need [Docker](https://docs.docker.com/get-started/get-docker/) with Compose. Docker Desktop includes both.
+
+1. Download the repository and change into its folder.
+2. Copy `.env.example` to `.env`.
+3. Set at least these two values in `.env`:
 
    ```ini
-   ADMIN_PASSWORD='ein langes eigenes Passwort'
+   ADMIN_PASSWORD='a long password of your own'
 
    # Windows
-   UPLOAD_PATH='D:\Freigaben'
-   # oder Linux
+   UPLOAD_PATH='D:\Shares'
+   # or Linux
    UPLOAD_PATH='/srv/eagleshare'
    ```
 
-4. Starten:
+4. Start it:
 
    ```sh
    docker compose up -d --build
    ```
 
-Die Startseite liegt auf <http://localhost:28200>, die Verwaltung auf <http://localhost:28200/admin>.
+The start page is at <http://localhost:28200>, the admin page at <http://localhost:28200/admin>.
 
-Nach einer Änderung an der `.env` genügt `docker compose up -d`. Für ein Update: `git pull` und danach `docker compose up -d --build`.
+After changing `.env`, run `docker compose up -d`. To update, run `git pull` and then `docker compose up -d --build`.
 
-## Mit Portainer starten
+## Running it with Portainer
 
-Portainer holt den Code aus diesem Repository und baut das Image selbst. Die `.env` brauchst du dafür nicht. Getestet mit Portainer CE 2.45.
+Portainer fetches the code from this repository and builds the image itself. You don't need the `.env` file for this. Tested with Portainer CE 2.45.
 
-1. **Stacks > Add stack** öffnen, als Namen `eagleshare` eintragen und **Repository** wählen.
-2. Als Repository `https://github.com/eaglechlapf/eagleshare` angeben. In neueren Versionen geht das über **Create new source**.
+1. Open **Stacks > Add stack**, enter `eagleshare` as the name and choose **Repository**.
+2. Enter `https://github.com/eaglechlapf/eagleshare` as the repository. Newer versions do this through **Create new source**.
 3. **Repository reference**: `refs/heads/main`
-4. **Compose path**: `docker-compose.yml` (ist schon vorgegeben)
-5. Unter **Environment variables** mindestens `ADMIN_PASSWORD` und `UPLOAD_PATH` anlegen, ohne Anführungszeichen. Alle weiteren stehen unter [Einstellungen](#einstellungen).
-6. **Deploy the stack** wählen. Der erste Start dauert etwas länger, weil das Image gebaut wird.
+4. **Compose path**: `docker-compose.yml` (already filled in)
+5. Under **Environment variables**, add at least `ADMIN_PASSWORD` and `UPLOAD_PATH`, without quotes. The others are listed under [Settings](#settings).
+6. Choose **Deploy the stack**. The first start takes a little longer because the image is built.
 
-Darauf kommt es an:
+Things to know:
 
-- `UPLOAD_PATH` muss ein vollständiger Pfad auf dem Docker-Host sein, zum Beispiel `/srv/eagleshare`. Ein Pfad wie `./uploads` würde im Portainer-Container gesucht.
-- Unter Windows mit Docker Desktop probierst du zuerst `D:\Freigaben`. Meldet Portainer einen ungültigen Pfad, nimm `/run/desktop/mnt/host/d/Freigaben`.
-- Ein `$` im Passwort musst du als `$$` schreiben, sonst kommt es verändert an.
-- Der Container `eagleshare-init-1` steht danach auf „exited - code 0“. Das ist richtig so, er wird nur beim Start gebraucht.
+- `UPLOAD_PATH` must be a full path on the Docker host, for example `/srv/eagleshare`. A path like `./uploads` would be looked up inside the Portainer container.
+- On Windows with Docker Desktop, try `D:\Shares` first. If Portainer reports an invalid path, use `/run/desktop/mnt/host/d/Shares`.
+- Write a `$` in the password as `$$`, otherwise it arrives changed.
+- The container `eagleshare-init-1` ends up as "exited - code 0". That is correct, it is only needed at startup.
 
-Für ein Update öffnest du den Stack und wählst **Pull and redeploy**. Deine Dateien und Links bleiben erhalten.
+To update, open the stack and choose **Pull and redeploy**. Your files and links are kept.
 
-## Einstellungen
+## Settings
 
-| Variable | Standard | Bedeutung |
+| Variable | Default | Meaning |
 |---|---|---|
-| `ADMIN_PASSWORD` | – | Passwort der Verwaltung, mindestens 12 Zeichen. Pflicht. |
-| `UPLOAD_PATH` | `./uploads` | Ordner auf dem Host für die Dateien, Windows- oder Linux-Pfad. |
-| `PORT` | `28200` | Port auf dem Host. |
-| `BIND_ADDRESS` | `0.0.0.0` | Adresse, an der der Port offen ist. `127.0.0.1` heißt: nur auf diesem Rechner. |
-| `BASE_URL` | leer | Öffentliche Adresse für die Links, z. B. `https://dateien.example.com`. |
-| `MAX_FILE_SIZE` | leer | Größte erlaubte Datei, z. B. `500MB` oder `2GB`. Leer heißt: keine Grenze außer dem freien Speicherplatz. |
-| `NETWORK` | `eagleshare` | Name des Docker-Netzwerks. |
-| `NETWORK_EXTERNAL` | `false` | `true`, wenn es das Netzwerk schon gibt, etwa das deines Reverse Proxys. |
-| `TRUST_PROXY` | `false` | `true`, wenn EagleShare nur über einen Reverse Proxy erreichbar ist. |
-| `PUID`, `PGID` | `1000` | Nur Linux: Benutzer und Gruppe, denen die Dateien gehören. |
-| `TZ` | `Europe/Berlin` | Zeitzone für angezeigte Ablaufdaten. |
+| `ADMIN_PASSWORD` | – | Password for the admin page, at least 12 characters. Required. |
+| `UPLOAD_PATH` | `./uploads` | Folder on the host for the files, as a Windows or Linux path. |
+| `PORT` | `28200` | Port on the host. |
+| `BIND_ADDRESS` | `0.0.0.0` | Address the port is opened on. `127.0.0.1` means: only on this machine. |
+| `BASE_URL` | empty | Public address used in links, e.g. `https://files.example.com`. |
+| `MAX_FILE_SIZE` | empty | Largest file allowed, e.g. `500MB` or `2GB`. Empty means no limit other than the free disk space. |
+| `NETWORK` | `eagleshare` | Name of the Docker network. |
+| `NETWORK_EXTERNAL` | `false` | `true` if the network already exists, such as the one of your reverse proxy. |
+| `TRUST_PROXY` | `false` | `true` if EagleShare can only be reached through a reverse proxy. |
+| `PUID`, `PGID` | `1000` | Linux only: user and group that own the files. |
+| `TZ` | `Europe/Berlin` | Time zone for the expiry dates shown to recipients. |
 
-Unter Linux muss der Benutzer `PUID` im Upload-Ordner schreiben dürfen. Einen Ordner, den Docker neu anlegt, übergibt EagleShare ihm selbst. Bei einem Ordner mit Inhalt hilft `sudo chown 1000:1000 /srv/eagleshare`.
+On Linux, the user `PUID` must be allowed to write to the upload folder. EagleShare hands over a folder that Docker has just created by itself. For a folder that already has content, run `sudo chown 1000:1000 /srv/eagleshare`.
 
-## Ins Internet stellen
+## Exposing it to the internet
 
-Ohne HTTPS gehen Passwörter und Dateien unverschlüsselt durchs Netz. Stell deshalb einen Reverse Proxy davor, der HTTPS übernimmt, und öffne den Port 28200 nicht selbst nach außen. Unter Linux umgehen von Docker geöffnete Ports auch Firewalls wie `ufw`.
+Without HTTPS, passwords and files travel unencrypted. Put a reverse proxy that handles HTTPS in front of EagleShare, and don't open port 28200 to the outside yourself. On Linux, ports opened by Docker also bypass firewalls such as `ufw`.
 
 ```ini
-BASE_URL=https://dateien.example.com
+BASE_URL=https://files.example.com
 BIND_ADDRESS=127.0.0.1
 TRUST_PROXY=true
 ```
 
-`TRUST_PROXY=true` darf nur zusammen mit `BIND_ADDRESS=127.0.0.1` stehen. Ist der Port auch direkt erreichbar, können Angreifer ihre Adresse fälschen und die Passwort-Sperre umgehen. Öffne die Verwaltung dann über die https-Adresse, denn über http merkt sich der Browser die Anmeldung nicht.
+Only combine `TRUST_PROXY=true` with `BIND_ADDRESS=127.0.0.1`. If the port can also be reached directly, attackers can fake their address and get around the password lockout. Open the admin page at its https address from then on, because the browser does not keep the sign-in over http.
 
-Läuft der Proxy selbst in Docker, trägst du sein Netzwerk bei `NETWORK` ein und setzt `NETWORK_EXTERNAL=true`. Das Ziel ist dann `http://eagleshare:28200`, sonst `http://127.0.0.1:28200`.
+If the proxy itself runs in Docker, enter its network as `NETWORK` and set `NETWORK_EXTERNAL=true`. The target is then `http://eagleshare:28200`, otherwise `http://127.0.0.1:28200`.
 
-Beispiel für [Caddy](https://caddyserver.com), das sich selbst um das Zertifikat kümmert:
+Example for [Caddy](https://caddyserver.com), which takes care of the certificate itself:
 
 ```
-dateien.example.com {
+files.example.com {
 	reverse_proxy 127.0.0.1:28200
 }
 ```
 
-Bei nginx sind drei Zeilen wichtig, weil es sonst Uploads über 1 MB ablehnt und alle Besucher gleich aussehen:
+With nginx, three lines matter. Without them it refuses uploads over 1 MB and all visitors look the same:
 
 ```nginx
 location / {
@@ -107,24 +110,26 @@ location / {
 }
 ```
 
-## Sicherheit
+## Security
 
-- Der Container läuft ohne root, ohne Linux-Capabilities und mit schreibgeschütztem Dateisystem. Das Image enthält nur das Programm, keine Shell und keine weiteren Pakete.
-- Vor dem Start läuft kurz der Dienst `init`. Er darf nur Besitzer ändern, hat kein Netzwerk und übergibt neu angelegte Ordner an den Benutzer ohne Rechte.
-- Nach 10 falschen Passwörtern ist für 5 Minuten Schluss. Ein Browser, der schon einmal angemeldet war, wird von fremden Fehlversuchen nicht ausgesperrt.
-- Unter Docker Desktop (Windows, macOS) und hinter einem Proxy ohne `TRUST_PROXY` sieht EagleShare meist alle Besucher unter derselben Adresse. Dann gilt die Sperre für alle gemeinsam: Fremde Fehlversuche können einen neuen Browser oder die Empfänger eines Links mit Passwort für 5 Minuten aussperren.
-- Von einer öffentlichen Adresse sind höchstens 100 Verbindungen gleichzeitig möglich. Hinter einem Proxy muss dieser die Verbindungen pro Besucher begrenzen.
-- Link-Passwörter werden nur als Hash gespeichert (PBKDF2). Links enthalten 128 Bit Zufall und sind nicht zu erraten.
-- Das Admin-Passwort steht im Klartext in der `.env`. Schütze die Datei entsprechend. Alternativ liest EagleShare es aus der Datei, die `ADMIN_PASSWORD_FILE` nennt.
+- The container runs without root, without Linux capabilities and with a read-only file system. The image contains only the program, no shell and no other packages.
+- The `init` service runs briefly before each start. It may only change owners, has no network, and hands newly created folders over to the unprivileged user.
+- After 10 wrong passwords, sign-in is blocked for 5 minutes. A browser that has signed in before is not locked out by other people's failed attempts.
+- With Docker Desktop (Windows, macOS), and behind a proxy without `TRUST_PROXY`, EagleShare usually sees all visitors under the same address. The lockout then applies to everyone together: failed attempts by strangers can lock out a new browser, or the recipients of a password-protected link, for 5 minutes.
+- A public address can hold at most 100 connections at a time. Behind a proxy, the proxy has to limit connections per visitor.
+- Link passwords are only stored as a hash (PBKDF2). Links contain 128 bits of randomness and cannot be guessed.
+- The admin password is stored in plain text in `.env`, so protect that file. Alternatively, EagleShare reads it from the file named in `ADMIN_PASSWORD_FILE`.
 
-## Sichern
+## Backup
 
-Zu einer Sicherung gehören der Ordner `UPLOAD_PATH` und das Docker-Volume `eagleshare_config` (in Portainer: Name des Stacks und `_config`) mit den Links und Einstellungen. `docker compose down -v` löscht dieses Volume und damit alle Links.
+A backup consists of the `UPLOAD_PATH` folder and the Docker volume `eagleshare_config` (in Portainer: the name of the stack plus `_config`), which holds the links and settings. `docker compose down -v` deletes this volume and with it all links.
 
-## Entwickeln
+## Development
 
 ```sh
 go test ./...
 ```
 
-Das Programm nutzt nur die Standardbibliothek von Go. Die Oberfläche liegt in `web/` und braucht keinen Build-Schritt.
+The program only uses Go's standard library. The interface is in `web/` and needs no build step.
+
+The English texts are written directly in the code, the translations are in `web/i18n/`. To add a language, create a file there and add its code to `languages` and `languageNames` in `i18n.go`. `go test` reports missing texts.

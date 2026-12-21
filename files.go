@@ -73,7 +73,7 @@ func cleanName(raw string) string {
 		name = strings.TrimRight(name[:cut], ". ") + ext
 	}
 	if name == "" {
-		return "datei"
+		return "file"
 	}
 	if reservedNames.MatchString(name) || strings.HasPrefix(strings.ToLower(name), ".eagleshare") {
 		name = "_" + name
@@ -81,7 +81,7 @@ func cleanName(raw string) string {
 	return name
 }
 
-// numbered returns "bild (2).jpg" for ("bild.jpg", 2).
+// numbered returns "photo (2).jpg" for ("photo.jpg", 2).
 func numbered(name string, n int) string {
 	if n < 2 {
 		return name
@@ -129,7 +129,7 @@ func (a *app) openFile(f file) (*slowFile, os.FileInfo, error) {
 		return nil, nil, err
 	}
 	if !info.Mode().IsRegular() {
-		return nil, nil, errors.New("keine reguläre Datei")
+		return nil, nil, errors.New("not a regular file")
 	}
 	diskSlots <- struct{}{}
 	defer func() { <-diskSlots }()
@@ -149,11 +149,11 @@ func (a *app) handleUploadCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if in.Size < 0 {
-		writeError(w, http.StatusBadRequest, "Ungültige Dateigröße.")
+		writeError(w, http.StatusBadRequest, "Invalid file size.")
 		return
 	}
 	if limit := a.cfg.MaxFileSize; limit > 0 && in.Size > limit {
-		writeError(w, http.StatusRequestEntityTooLarge, "Die Datei ist zu groß. Erlaubt sind höchstens "+formatSize(limit)+" pro Datei.")
+		writeError(w, http.StatusRequestEntityTooLarge, "The file is too large for the limit set on this server.")
 		return
 	}
 	id := randomID()
@@ -161,7 +161,7 @@ func (a *app) handleUploadCreate(w http.ResponseWriter, r *http.Request) {
 	a.uploadsMu.Lock()
 	defer a.uploadsMu.Unlock()
 	if len(a.uploads) >= maxUploads {
-		writeError(w, http.StatusTooManyRequests, "Zu viele offene Uploads.")
+		writeError(w, http.StatusTooManyRequests, "Too many unfinished uploads.")
 		return
 	}
 	if err := os.MkdirAll(filepath.Dir(u.path), 0o700); err != nil {
@@ -184,17 +184,17 @@ func (a *app) lockUpload(w http.ResponseWriter, r *http.Request) *upload {
 	u := a.uploads[r.PathValue("id")]
 	a.uploadsMu.Unlock()
 	if u == nil {
-		writeError(w, http.StatusNotFound, "Dieser Upload existiert nicht mehr.")
+		writeError(w, http.StatusNotFound, "This upload no longer exists.")
 		return nil
 	}
 	if !u.mu.TryLock() {
 		w.Header().Set("Retry-After", "1")
-		writeError(w, http.StatusConflict, "Der Upload ist gerade beschäftigt.")
+		writeError(w, http.StatusConflict, "The upload is busy right now.")
 		return nil
 	}
 	if u.done {
 		u.mu.Unlock()
-		writeError(w, http.StatusNotFound, "Dieser Upload existiert nicht mehr.")
+		writeError(w, http.StatusNotFound, "This upload no longer exists.")
 		return nil
 	}
 	u.used = time.Now()
@@ -233,7 +233,7 @@ func (a *app) handleUploadChunk(w http.ResponseWriter, r *http.Request) {
 	defer u.mu.Unlock()
 	offset, err := strconv.ParseInt(r.URL.Query().Get("offset"), 10, 64)
 	if err != nil || offset != u.offset {
-		writeJSON(w, http.StatusConflict, map[string]any{"error": "Falsche Position.", "offset": u.offset})
+		writeJSON(w, http.StatusConflict, map[string]any{"error": "Wrong position.", "offset": u.offset})
 		return
 	}
 	f, err := os.OpenFile(u.path, os.O_WRONLY, 0)
@@ -256,11 +256,11 @@ func (a *app) handleUploadChunk(w http.ResponseWriter, r *http.Request) {
 	var pathErr *os.PathError
 	switch {
 	case errors.As(err, &tooBig):
-		writeError(w, http.StatusRequestEntityTooLarge, "Es kamen mehr Daten an als angekündigt.")
+		writeError(w, http.StatusRequestEntityTooLarge, "More data arrived than announced.")
 	case errors.As(err, &pathErr):
 		writeDiskError(w, err)
 	case err != nil:
-		writeError(w, http.StatusBadRequest, "Die Übertragung wurde unterbrochen.")
+		writeError(w, http.StatusBadRequest, "The transfer was interrupted.")
 	default:
 		writeJSON(w, http.StatusOK, map[string]any{"offset": u.offset})
 	}
@@ -273,7 +273,7 @@ func (a *app) handleUploadComplete(w http.ResponseWriter, r *http.Request) {
 	}
 	defer u.mu.Unlock()
 	if u.offset != u.size {
-		writeError(w, http.StatusConflict, "Die Datei ist noch nicht vollständig.")
+		writeError(w, http.StatusConflict, "The file is not complete yet.")
 		return
 	}
 	if err := syncFile(u.path); err != nil {
@@ -367,7 +367,7 @@ func (a *app) handleFilePublish(w http.ResponseWriter, r *http.Request) {
 		return errNotFound
 	})
 	if errors.Is(err, errNotFound) {
-		writeError(w, http.StatusNotFound, "Diese Datei existiert nicht mehr.")
+		writeError(w, http.StatusNotFound, "This file no longer exists.")
 		return
 	}
 	if err != nil {
@@ -410,7 +410,7 @@ func (a *app) handleFileDelete(w http.ResponseWriter, r *http.Request) {
 		return nil
 	})
 	if errors.Is(err, errNotFound) {
-		writeError(w, http.StatusNotFound, "Diese Datei existiert nicht mehr.")
+		writeError(w, http.StatusNotFound, "This file no longer exists.")
 		return
 	}
 	if err != nil {
@@ -421,10 +421,10 @@ func (a *app) handleFileDelete(w http.ResponseWriter, r *http.Request) {
 }
 
 func writeDiskError(w http.ResponseWriter, err error) {
-	log.Printf("Speicherfehler: %v", err)
+	log.Printf("Storage error: %v", err)
 	if isDiskFull(err) {
-		writeError(w, http.StatusInsufficientStorage, "Auf dem Server ist kein Speicherplatz mehr frei.")
+		writeError(w, http.StatusInsufficientStorage, "The server has run out of disk space.")
 		return
 	}
-	writeError(w, http.StatusInternalServerError, "Der Server konnte nicht auf den Speicher zugreifen. Details stehen im Container-Log.")
+	writeError(w, http.StatusInternalServerError, "The server could not access its storage. See the container log for details.")
 }

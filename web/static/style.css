@@ -186,3 +186,9 @@ dialog h2 + .lead { margin-top: -.75rem; }
   .folder > .rows, .folder > .buttons { margin-left: 0; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+@media (max-width: 24rem) {
+  .top { gap: .5rem; }
+  .actions { gap: 0; }
+  .actions .quiet { padding: 0 .25rem; }
+  .actions .icon-button { width: 2.25rem; }
+}

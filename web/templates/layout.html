@@ -1,5 +1,5 @@
 {{define "head"}}<!doctype html>
-<html lang="de">
+<html lang="{{lang}}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -11,7 +11,10 @@
 
 {{define "brand"}}<span class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M3 7c7 0 13 2 17 7M6 14c5 0 9 1.500 12 5M10 21c3 0 5 .8 7 3M29 6c-5 1-8 4-9 8-.8 4-1 7-3 10"/></svg>EagleShare</span>{{end}}
 
-{{define "theme"}}<button type="button" class="icon-button" id="theme" aria-label="Hell oder dunkel" title="Hell oder dunkel" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path class="fill" d="M12 4a8 8 0 0 1 0 16z"/></svg></button>{{end}}
+{{/* The dot is the search text to keep, usually empty. */}}
+{{define "language"}}{{$query := .}}{{range otherLanguages}}<a class="button quiet" href="?{{with $query}}q={{.}}&amp;{{end}}lang={{.Code}}" hreflang="{{.Code}}" lang="{{.Code}}" title="{{.Name}}" aria-label="{{upper .Code}}: {{.Name}}">{{upper .Code}}</a>{{end}}{{end}}
+
+{{define "theme"}}<button type="button" class="icon-button" id="theme" aria-label="{{t "Light or dark"}}" title="{{t "Light or dark"}}" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path class="fill" d="M12 4a8 8 0 0 1 0 16z"/></svg></button>{{end}}
 
 {{define "download-icon"}}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m-5-4.500 5 5 5-5M5 20h14"/></svg>{{end}}
 
@@ -29,3 +32,7 @@
 {{- else if eq . "slides"}}<path d="M9 17.500v-2M12 17.500v-5M15 17.500V14"/>
 {{- else if eq . "code"}}<path d="m10 12.500-2 2.250 2 2.250M14 12.500l2 2.250-2 2.250"/>
 {{- end}}{{end}}</svg>{{end}}
+
+{{define "messages"}}<script type="application/json" id="messages">{{messages}}</script>
+<script src="{{asset "i18n.js"}}" defer></script>
+{{end}}

@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"html"
 	"io"
 	"net"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"testing"
@@ -271,7 +273,7 @@ func TestFoldersAndSearch(t *testing.T) {
 	c.api(200, "POST", "/api/files/move", map[string]any{"fileIds": []string{flyer.ID, loose.ID}, "folderId": moved.FolderID, "publish": true}, nil)
 	c.api(200, "POST", "/api/files/move", map[string]any{"fileIds": []string{loose.ID}, "folderId": ""}, nil)
 	_, page := get("/")
-	for text, want := range map[string]bool{"Sommerfest": true, "1 Datei<": true, "lose.txt": true, "Übersicht": false, "geheim": false, "Interna": false} {
+	for text, want := range map[string]bool{"Sommerfest": true, "1 file<": true, "lose.txt": true, "Übersicht": false, "geheim": false, "Interna": false} {
 		if strings.Contains(page, text) != want {
 			t.Errorf("start page, %q: want %v", text, want)
 		}
@@ -286,7 +288,7 @@ func TestFoldersAndSearch(t *testing.T) {
 		}
 	}
 	for _, query := range []string{"geheim", "interna", "flyer lose"} {
-		if _, page := get("/?q=" + url.QueryEscape(query)); !strings.Contains(page, "Keine Datei gefunden") || strings.Contains(page, "/public/") {
+		if _, page := get("/?q=" + url.QueryEscape(query)); !strings.Contains(page, "No file found") || strings.Contains(page, "/public/") {
 			t.Errorf("search %q found something: %s", query, page)
 		}
 	}
@@ -490,7 +492,7 @@ func TestSymlinkIsNotServed(t *testing.T) {
 
 func TestCleanName(t *testing.T) {
 	for in, want := range map[string]string{
-		"foto.jpg": "foto.jpg", "../../etc/passwd": "passwd", `C:\Users\x\a.txt`: "a.txt", "..": "datei", "": "datei", "a/": "datei",
+		"foto.jpg": "foto.jpg", "../../etc/passwd": "passwd", `C:\Users\x\a.txt`: "a.txt", "..": "file", "": "file", "a/": "file",
 		"a:b?.txt": "a_b_.txt", "con.txt": "_con.txt", "NUL": "_NUL", "console.log": "console.log", "ende. . ": "ende", "x\x00\ny": "xy",
 		"rechnung\u202Efdp.exe": "rechnungfdp.exe", ".env": ".env", partsDir: "_" + partsDir, "Grüße 🦅.txt": "Grüße 🦅.txt",
 	} {
@@ -508,7 +510,7 @@ func TestAssetsHaveVersionedAddresses(t *testing.T) {
 	a, c := newTestApp(t)
 	_, page, _ := c.do("GET", "/admin", nil)
 	links := regexp.MustCompile(`(?:src|href)="(/static/[^"]+)"`).FindAllStringSubmatch(string(page), -1)
-	if len(links) != 4 {
+	if len(links) != 5 {
 		t.Fatalf("%d assets on the login page: %s", len(links), page)
 	}
 	for _, link := range links {
@@ -541,6 +543,122 @@ func TestMaxFileSize(t *testing.T) {
 	var up struct{ ID string }
 	c.api(201, "POST", "/api/uploads", map[string]any{"name": "gelogen", "size": 1}, &up)
 	c.api(413, "PUT", "/api/uploads/"+up.ID+"?offset=0", "123456", nil)
+}
+
+func TestLanguage(t *testing.T) {
+	for header, want := range map[string]string{
+		"": "en", "de": "de", "de-CH,de;q=0.9,en;q=0.8": "de", "en-US,en;q=0.9,de;q=0.8": "en", "fr": "en",
+		"fr,de;q=0.7,en;q=0.3": "de", "en;q=0.2, DE;q=0.4": "de", "de;q=0": "en", "de;q=x": "en", "den": "en",
+	} {
+		r := httptest.NewRequest("GET", "/", nil)
+		r.Header.Set("Accept-Language", header)
+		if got := language(r); got != want {
+			t.Errorf("%q: %s, want %s", header, got, want)
+		}
+	}
+	_, c := newTestApp(t)
+	c.login()
+	f := c.upload("a.txt", strings.Repeat("a", 1500))
+	var sh shareView
+	c.api(201, "POST", "/api/shares", map[string]any{"fileIds": []string{f.ID}, "password": "x", "expiresAt": time.Now().Add(time.Hour)}, &sh)
+	for _, path := range []string{"/", "/admin", "/s/" + sh.ID, "/s/weg", "/?q=nichts"} {
+		_, en, _ := c.do("GET", path, nil, "Accept-Language", "en")
+		_, de, _ := c.do("GET", path, nil, "Accept-Language", "de")
+		if !strings.Contains(string(en), `<html lang="en">`) || !strings.Contains(string(de), `<html lang="de">`) || strings.ContainsAny(string(en), "äöüßÄÖÜ") {
+			t.Errorf("%s: wrong language", path)
+		}
+	}
+	form := strings.NewReader("password=x")
+	if _, page, _ := c.do("POST", "/s/"+sh.ID, form, "Accept-Language", "de", "Content-Type", "application/x-www-form-urlencoded"); !strings.Contains(string(page), "1,5\u00a0KB") || !strings.Contains(string(page), "verfügbar bis ") {
+		t.Errorf("German share page: %s", page)
+	}
+	if _, page, _ := c.do("GET", "/s/"+sh.ID, nil); !strings.Contains(string(page), "1.5\u00a0KB") || !strings.Contains(string(page), "available until ") {
+		t.Errorf("English share page: %s", page)
+	}
+}
+
+func TestLanguageSwitch(t *testing.T) {
+	a, c := newTestApp(t)
+	c.login()
+	f := c.upload("bericht.txt", "x")
+	c.api(204, "PUT", "/api/files/"+f.ID, map[string]bool{"public": true}, nil)
+	for _, path := range []string{"/", "/admin", "/s/weg", "/?q=bericht"} {
+		if _, page, _ := c.do("GET", path, nil); !strings.Contains(string(page), "lang=de\"") {
+			t.Errorf("%s has no switch", path)
+		}
+	}
+	_, page, _ := c.do("GET", "/?q=bericht", nil)
+	link := html.UnescapeString(regexp.MustCompile(`href="(\?[^"]*lang=de)"`).FindStringSubmatch(string(page))[1])
+	_, page, _ = c.do("GET", "/"+link, nil, "Accept-Language", "en")
+	if !strings.Contains(string(page), "1 Datei gefunden") {
+		t.Errorf("after switching: %s", page)
+	}
+	// The choice stays, on other pages too, and beats the browser's language.
+	if _, page, _ := c.do("GET", "/admin", nil, "Accept-Language", "en"); !strings.Contains(string(page), `<html lang="de">`) {
+		t.Error("the choice was forgotten")
+	}
+	if _, page, _ := c.do("GET", "/admin?lang=xx", nil); !strings.Contains(string(page), `<html lang="de">`) {
+		t.Error("an unknown language changed something")
+	}
+	for _, path := range []string{"//evil.example/", `/\evil.example`, "///evil.example"} {
+		r := httptest.NewRequest("GET", "/?lang=de", nil)
+		r.URL.Path = path
+		w := httptest.NewRecorder()
+		a.switchLanguage(w, r)
+		if to, err := url.Parse(w.Header().Get("Location")); err != nil || to.Host != "" || strings.HasPrefix(to.Path, "//") || strings.HasPrefix(to.Path, `/\`) {
+			t.Errorf("%s leads to %q", path, w.Header().Get("Location"))
+		}
+	}
+}
+
+// Every text in the code needs a translation, with the same placeholders.
+func TestTranslationsAreComplete(t *testing.T) {
+	const str = `"((?:[^"\\]|\\.)*)"`
+	const jsStr = `'((?:[^'\\]|\\.)*)'`
+	used := map[string]bool{}
+	collect := func(glob string, patterns ...string) {
+		paths, _ := filepath.Glob(glob)
+		for _, path := range paths {
+			b, _ := os.ReadFile(path)
+			for _, p := range patterns {
+				for _, m := range regexp.MustCompile(p).FindAllStringSubmatch(string(b), -1) {
+					for _, text := range m[1:] {
+						used[strings.ReplaceAll(text, `\'`, `'`)] = true
+					}
+				}
+			}
+		}
+	}
+	collect("web/templates/*.html", `\bt `+str, `\bcount \S+ `+str+` `+str, `\bcount \([^)]*\) `+str+` `+str)
+	collect("web/static/*.js", `\bt\(`+jsStr, `\bcount\([^']*`+jsStr+`, `+jsStr, `body\.error \|\| `+jsStr)
+	collect("[a-z]*.go", `writeError\(w, [\w.]+, `+str, `Error: `+str, `"error": `+str)
+	if len(used) < 100 {
+		t.Fatalf("only %d texts found, the patterns are out of date", len(used))
+	}
+	for _, lang := range languages[1:] {
+		messages, err := loadMessages(lang)
+		if err != nil {
+			t.Fatal(err)
+		}
+		placeholders := func(s string) string {
+			found := regexp.MustCompile(`\{\w+\}`).FindAllString(s, -1)
+			sort.Strings(found)
+			return strings.Join(found, " ")
+		}
+		for text := range used {
+			if messages[text] == "" {
+				t.Errorf("%s: no translation for %q", lang, text)
+			}
+		}
+		for text, translated := range messages {
+			if !used[text] {
+				t.Errorf("%s: %q is not used any more", lang, text)
+			}
+			if placeholders(text) != placeholders(translated) {
+				t.Errorf("%s: placeholders differ in %q", lang, text)
+			}
+		}
+	}
 }
 
 func TestFileIcons(t *testing.T) {
