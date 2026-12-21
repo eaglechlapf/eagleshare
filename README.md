@@ -43,7 +43,7 @@ Portainer holt den Code aus diesem Repository und baut das Image selbst. Die `.e
 1. **Stacks > Add stack** öffnen, als Namen `eagleshare` eintragen und **Repository** wählen.
 2. Als Repository `https://github.com/eaglechlapf/eagleshare` angeben. In neueren Versionen geht das über **Create new source**.
 3. **Repository reference**: `refs/heads/main`
-4. **Compose path**: `compose.yaml` (vorgegeben ist `docker-compose.yml`)
+4. **Compose path**: `docker-compose.yml` (ist schon vorgegeben)
 5. Unter **Environment variables** mindestens `ADMIN_PASSWORD` und `UPLOAD_PATH` anlegen, ohne Anführungszeichen. Alle weiteren stehen unter [Einstellungen](#einstellungen).
 6. **Deploy the stack** wählen. Der erste Start dauert etwas länger, weil das Image gebaut wird.
 
