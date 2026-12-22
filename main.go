@@ -28,7 +28,8 @@ func main() {
 	case "serve":
 		err = serve()
 	case "init":
-		if err = initVolumes(); err == nil {
+		var usable bool
+		if usable, err = initVolumes(); usable {
 			log.Print("Setup successful. This container is done and stays stopped, EagleShare starts now.")
 		}
 	case "healthcheck":
@@ -109,49 +110,69 @@ func checkWritable(dir string) error {
 
 // initVolumes runs once as root, without network, before the service starts.
 // It hands folders that Docker has just created over to the unprivileged user.
-// A folder that already has content is never touched, except our own config.
-func initVolumes() error {
+// A folder that already has content is never touched, except our own config. It
+// reports whether that user can write to the upload folder afterwards.
+func initVolumes() (usable bool, err error) {
 	uid, err := envInt("PUID", 1000)
 	if err != nil {
-		return err
+		return false, err
 	}
 	gid, err := envInt("PGID", 1000)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if uid == 0 || gid == 0 {
-		return errors.New("PUID and PGID must not be 0 (root)")
+		return false, errors.New("PUID and PGID must not be 0 (root)")
 	}
 	uploads, config := envOr("UPLOAD_DIR", "/data"), envOr("CONFIG_DIR", "/config")
 	if err := os.Lchown(config, uid, gid); err != nil {
-		return err
+		return false, err
 	}
 	for _, name := range []string{"eagleshare.json"} {
 		if err := os.Lchown(filepath.Join(config, name), uid, gid); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
+			return false, err
 		}
-	}
-	entries, err := os.ReadDir(uploads)
-	if err != nil {
-		log.Printf("Upload folder left unchanged: %v", err)
-		return nil
 	}
 	info, err := os.Stat(uploads)
 	if err != nil {
-		return err
+		return false, err
 	}
+	entries, err := os.ReadDir(uploads)
 	owner, ok := info.Sys().(*syscall.Stat_t)
-	if len(entries) > 0 || !ok || owner.Uid != 0 {
+	switch {
+	case err != nil:
+		log.Printf("Upload folder left unchanged: %v", err)
+	case len(entries) > 0 || !ok || owner.Uid != 0:
 		log.Print("Upload folder is already in use, left unchanged")
-		return nil
-	}
-	if err := os.Lchown(uploads, uid, gid); err != nil {
+	default:
 		// Network drives and Windows folders may not support owners at all.
-		log.Printf("Owner of the upload folder not changed: %v", err)
-		return nil
+		if err := os.Lchown(uploads, uid, gid); err != nil {
+			log.Printf("Owner of the upload folder not changed: %v", err)
+		} else {
+			log.Printf("New upload folder handed over to user %d:%d", uid, gid)
+		}
 	}
-	log.Printf("New upload folder handed over to user %d:%d", uid, gid)
-	return nil
+	if info, err = os.Stat(uploads); err != nil {
+		return false, err
+	}
+	if owner, ok = info.Sys().(*syscall.Stat_t); ok && !mayWrite(info.Mode(), int(owner.Uid), int(owner.Gid), uid, gid) {
+		log.Printf("WARNING: The upload folder belongs to user %d:%d, EagleShare runs as %d:%d and probably cannot write to it. "+
+			"Change the owner of the folder on the host, or set PUID and PGID to its owner.", owner.Uid, owner.Gid, uid, gid)
+		return false, nil
+	}
+	return true, nil
+}
+
+// mayWrite applies the classic Unix permissions of a folder.
+func mayWrite(mode os.FileMode, owner, group, uid, gid int) bool {
+	const writeAndEnter = 0o3
+	switch {
+	case owner == uid:
+		mode >>= 6
+	case group == gid:
+		mode >>= 3
+	}
+	return mode&writeAndEnter == writeAndEnter
 }
 
 func healthcheck() error {

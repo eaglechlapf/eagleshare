@@ -288,11 +288,15 @@ func TestAskingForTheStatusDoesNotKeepAnUpload(t *testing.T) {
 	c.login()
 	path := c.startSending(201, c.uploadLink(nil), "a", 5)
 	u := a.uploads[path[strings.LastIndex(path, "/")+1:]]
-	u.used = u.used.Add(-visitorIdleTime)
+	u.used = u.used.Add(time.Minute - visitorIdleTime)
 	c.api(200, "GET", path, nil, nil)
 	c.api(200, "PUT", path+"?offset=0", "", nil)
-	a.dropStaleVisitorUploads()
-	c.api(404, "GET", path, nil, nil)
+	u.used = u.used.Add(-time.Minute)
+	// The cleanup skips busy uploads, but the next request ends it as well.
+	c.api(404, "PUT", path+"?offset=0", "", nil)
+	if len(a.uploads) != 0 {
+		t.Error("the upload is still there")
+	}
 }
 
 func TestLongFileListsFit(t *testing.T) {

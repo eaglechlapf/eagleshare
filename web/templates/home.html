@@ -13,7 +13,7 @@
   {{if .Query}}<p class="lead" role="status">{{if .Files}}{{count (len .Files) "{n} file found" "{n} files found"}}{{else}}{{t "No file found for “{query}”. Try a shorter word." "query" .Query}}{{end}}</p>{{end}}
   {{if or .Folders .Files}}<ul class="files">
     {{range .Folders}}<li><a class="file" href="/folder/{{.ID}}">{{template "file-icon" "folder"}}<span class="name">{{.Name}}</span><span class="meta">{{count .Count "{n} file" "{n} files"}}</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg></a></li>
-    {{end}}{{range .Files}}<li><a class="file" href="/public/{{.ID}}" download>{{template "file-icon" .Icon}}<span class="name">{{.Name}}{{if .Folder}}<span class="meta where">{{t "in {folder}" "folder" .Folder}}</span>{{end}}</span><span class="meta">{{size .Size}}</span>{{template "download-icon"}}</a></li>
+    {{end}}{{range .Files}}<li><a class="file" href="/public/{{.ID}}" download>{{template "file-icon" .Icon}}<span class="name">{{.Name}}{{if and $.Query .Folder}}<span class="meta where">{{t "in {folder}" "folder" .Folder}}</span>{{end}}</span><span class="meta">{{size .Size}}</span>{{template "download-icon"}}</a></li>
     {{end}}</ul>{{end}}
   {{else}}<h1>{{t "Nothing is public right now"}}</h1>
   <p class="lead">{{t "Did you receive a link? Open it directly to get to your files."}}</p>{{end}}

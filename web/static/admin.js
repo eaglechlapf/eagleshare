@@ -1,5 +1,6 @@
 let data = { files: [], shares: [], uploadLinks: [], folders: [], baseUrl: '', maxFileSize: 0 };
 const selected = new Set();
+let chosen = []; // the files of the open dialog, while an upload may select more
 const openFolders = new Set();
 
 // --- Helpers ---------------------------------------------------------------
@@ -105,6 +106,8 @@ function folderGroup(folder, files, searching) {
     el('ul', { className: 'rows' }, ...files.map(fileRow)), actions);
   return group;
 }
+
+const unselect = (ids) => ids.forEach((id) => selected.delete(id));
 
 function renderSelection() {
   $('selection').hidden = selected.size === 0;
@@ -335,6 +338,7 @@ $('picker-filter').addEventListener('keydown', (e) => { if (e.key === 'Enter') e
 
 $('selection-clear').addEventListener('click', () => { selected.clear(); render(); });
 $('selection-share').addEventListener('click', () => {
+  chosen = [...selected];
   const names = data.files.filter((f) => selected.has(f.id)).map((f) => f.name);
   $('share-files').textContent = names.length > 3 ? t('{names} and {n} more', { names: names.slice(0, 2).join(', '), n: names.length - 2 }) : names.join(', ');
   $('share-files').hidden = false;
@@ -349,8 +353,8 @@ shareForm.addEventListener('submit', async (e) => {
       await api('PUT', `/api/shares/${editing.id}`, { ...linkOptions(shareForm), fileIds: [...picked] });
       return;
     }
-    share = await api('POST', '/api/shares', { ...linkOptions(shareForm), fileIds: [...selected] });
-    selected.clear();
+    share = await api('POST', '/api/shares', { ...linkOptions(shareForm), fileIds: chosen });
+    unselect(chosen);
   });
   if (share) showResult(share, `/s/${share.id}`);
 });
@@ -409,6 +413,7 @@ function updateMoveForm() {
 }
 moveForm.folder.addEventListener('change', updateMoveForm);
 $('selection-move').addEventListener('click', () => {
+  chosen = [...selected];
   const files = data.files.filter((f) => selected.has(f.id));
   moveForm.reset();
   moveForm.querySelector('.error').hidden = true;
@@ -425,13 +430,13 @@ moveForm.addEventListener('submit', (e) => {
   submitDialog(moveForm, async () => {
     const isNew = moveForm.folder.value === NEW_FOLDER;
     const { folderId } = await api('POST', '/api/files/move', {
-      fileIds: [...selected],
+      fileIds: chosen,
       folderId: isNew ? '' : moveForm.folder.value,
       newFolder: isNew ? moveForm.newFolder.value : null,
       publish: moveForm.publish.checked,
     });
     if (folderId) openFolders.add(folderId);
-    selected.clear();
+    unselect(chosen);
   });
 });
 

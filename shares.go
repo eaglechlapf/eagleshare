@@ -7,6 +7,7 @@ import (
 	"log"
 	"mime"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 )
@@ -75,7 +76,7 @@ func (a *app) handleShareUpdate(w http.ResponseWriter, r *http.Request) {
 		linkChanges
 		FileIDs []string `json:"fileIds"` // left out: the files stay
 	}
-	if !readJSON(w, r, listBody, &in) {
+	if !readChanges(w, r, listBody, &in, "title", "expiresAt") {
 		return
 	}
 	if in.FileIDs != nil && len(in.FileIDs) == 0 {
@@ -133,7 +134,7 @@ func (a *app) handleShareDelete(w http.ResponseWriter, r *http.Request) {
 type sharePage struct {
 	ID        string
 	Title     string
-	Files     []fileView
+	Files     []*fileView
 	Total     int64
 	Available int
 	ExpiresAt *time.Time
@@ -165,15 +166,11 @@ func (a *app) handleSharePage(w http.ResponseWriter, r *http.Request) {
 		a.renderGate(w, r, http.StatusOK, sh.gate(), "")
 		return
 	}
-	page := sharePage{ID: sh.ID, Title: sh.Title, ExpiresAt: sh.ExpiresAt}
-	for _, id := range sh.FileIDs {
-		if f, ok := s.file(id); ok {
-			v := a.fileView(f)
-			if !v.Missing {
-				page.Total += v.Size
-				page.Available++
-			}
-			page.Files = append(page.Files, v)
+	page := sharePage{ID: sh.ID, Title: sh.Title, ExpiresAt: sh.ExpiresAt, Files: a.shareViews(s, sh)}
+	for _, f := range page.Files {
+		if !f.Missing {
+			page.Total += f.Size
+			page.Available++
 		}
 	}
 	a.render(w, r, http.StatusOK, "share.html", page)
@@ -254,6 +251,14 @@ func (a *app) handleShareZip(w http.ResponseWriter, r *http.Request) {
 	for _, id := range sh.FileIDs {
 		f, ok := s.file(id)
 		if !ok {
+			continue
+		}
+		// A long download must not deliver what the admin has taken back.
+		current, ok := a.store.snapshot().share(sh.ID)
+		if !ok || current.PasswordHash != sh.PasswordHash {
+			panic(http.ErrAbortHandler)
+		}
+		if !slices.Contains(current.FileIDs, id) {
 			continue
 		}
 		if err := a.addToZip(z, f, used); err != nil {

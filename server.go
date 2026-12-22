@@ -53,6 +53,8 @@ type app struct {
 
 	proxyHint sync.Once
 
+	lists fileLists
+
 	freeSpace func() (int64, bool) // on the disk with the upload folder
 }
 
@@ -86,6 +88,7 @@ func newApp(cfg config, st *store) (*app, error) {
 		shareLimit: newLimiter(10, 5*time.Minute),
 		uploads:    map[string]*upload{},
 		downloads:  map[string]int64{},
+		lists:      fileLists{m: map[string]*fileList{}},
 		freeSpace:  func() (int64, bool) { return freeDiskSpace(cfg.UploadDir) },
 	}, nil
 }
@@ -122,6 +125,7 @@ func (a *app) cleanupLoop(ctx context.Context) {
 		case <-save.C:
 			a.flushDownloads()
 			a.dropStaleVisitorUploads()
+			a.dropOldLists()
 		case <-t.C:
 			a.dropStaleUploads(uploadIdleTime)
 		}
@@ -281,7 +285,8 @@ type fileView struct {
 	FolderID  string    `json:"folderId"`
 	LinkID    string    `json:"linkId"` // set if a visitor sent it
 	LinkTitle string    `json:"linkTitle"`
-	Folder    string    `json:"-"` // name, only filled in for search results
+	Folder    string    `json:"-"` // name, only filled in on public pages
+	search    string    // what the public search looks at
 }
 
 type shareView struct {
@@ -295,13 +300,23 @@ type shareView struct {
 	Downloads   int64      `json:"downloads"`
 }
 
-func (a *app) fileView(f file) fileView {
-	info, err := lstat(a.diskPath(f))
+// describe leaves open whether the file is still on the disk.
+func describe(f file) fileView {
 	return fileView{
 		ID: f.ID, Name: f.Name, DiskName: f.DiskName, Size: f.Size, CreatedAt: f.CreatedAt,
-		Public: f.Public, Missing: err != nil || !info.Mode().IsRegular(), FolderID: f.FolderID,
-		LinkID: f.LinkID, LinkTitle: f.LinkTitle,
+		Public: f.Public, FolderID: f.FolderID, LinkID: f.LinkID, LinkTitle: f.LinkTitle,
 	}
+}
+
+func (a *app) fileView(f file) fileView {
+	v := describe(f)
+	v.Missing = a.missing(f.DiskName)
+	return v
+}
+
+func (a *app) missing(diskName string) bool {
+	info, err := lstat(a.diskPath(file{DiskName: diskName}))
+	return err != nil || !info.Mode().IsRegular()
 }
 
 func viewShare(s share) shareView {
@@ -345,6 +360,27 @@ const (
 	smallBody = 16 << 10
 	listBody  = 1 << 20 // for the admin's lists of files
 )
+
+// readChanges is readJSON for changing something that exists. A field that is
+// left out would silently remove what it stands for, so all have to be there.
+func readChanges(w http.ResponseWriter, r *http.Request, limit int64, dst any, fields ...string) bool {
+	var raw json.RawMessage
+	if !readJSON(w, r, limit, &raw) {
+		return false
+	}
+	sent := map[string]json.RawMessage{}
+	err := errors.Join(json.Unmarshal(raw, &sent), json.Unmarshal(raw, dst))
+	for _, field := range fields {
+		if _, ok := sent[field]; !ok {
+			err = errors.New("missing " + field)
+		}
+	}
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "The request was invalid.")
+		return false
+	}
+	return true
+}
 
 func readJSON(w http.ResponseWriter, r *http.Request, limit int64, dst any) bool {
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit)).Decode(dst); err != nil {

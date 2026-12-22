@@ -216,6 +216,11 @@ func (a *app) lockUpload(w http.ResponseWriter, r *http.Request) *upload {
 		writeError(w, http.StatusConflict, "The upload is busy right now.")
 		return nil
 	}
+	// The regular cleanup skips uploads that are busy, so constant empty requests
+	// would keep one alive.
+	if u.link != "" && time.Since(u.used) > visitorIdleTime {
+		u.cancelled.Store(true)
+	}
 	if u.done || u.cancelled.Load() {
 		a.release(u)
 		writeError(w, http.StatusNotFound, "This upload no longer exists.")

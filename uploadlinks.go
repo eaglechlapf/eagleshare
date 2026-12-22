@@ -125,7 +125,7 @@ func (a *app) handleUploadLinkUpdate(w http.ResponseWriter, r *http.Request) {
 		linkChanges
 		uploadLimits
 	}
-	if !readJSON(w, r, smallBody, &in) || !in.check(w) {
+	if !readChanges(w, r, smallBody, &in, "title", "expiresAt", "maxFileSize", "maxFiles") || !in.check(w) {
 		return
 	}
 	id := r.PathValue("id")

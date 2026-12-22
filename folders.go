@@ -217,23 +217,7 @@ type publicPage struct {
 	Folder  *publicFolder // set on the page of a folder
 	Query   string        // set on the search results
 	Folders []publicFolder
-	Files   []fileView
-}
-
-// publicFiles returns the published files that match and still exist. All
-// public pages get their files here and nowhere else, so none of them can show
-// a file that is only shared by link.
-func (a *app) publicFiles(s *state, match func(file) bool) []fileView {
-	var files []fileView
-	for _, f := range s.Files {
-		if f.Public && match(f) {
-			if v := a.fileView(f); !v.Missing {
-				files = append(files, v)
-			}
-		}
-	}
-	newestFirst(files)
-	return files
+	Files   []*fileView
 }
 
 func (a *app) handleHome(w http.ResponseWriter, r *http.Request) {
@@ -244,7 +228,7 @@ func (a *app) handleHome(w http.ResponseWriter, r *http.Request) {
 	}
 	var page publicPage
 	counts := map[string]int{}
-	for _, f := range a.publicFiles(s, func(file) bool { return true }) {
+	for _, f := range a.publicViews(s) {
 		if f.FolderID == "" {
 			page.Files = append(page.Files, f)
 		} else {
@@ -266,7 +250,7 @@ func (a *app) handleHome(w http.ResponseWriter, r *http.Request) {
 func (a *app) handlePublicFolder(w http.ResponseWriter, r *http.Request) {
 	s := a.store.snapshot()
 	folder, ok := s.folder(r.PathValue("folder"))
-	files := a.publicFiles(s, func(f file) bool { return ok && f.FolderID == folder.ID })
+	files := selectViews(a.publicViews(s), func(f *fileView) bool { return ok && f.FolderID == folder.ID })
 	if len(files) == 0 {
 		a.renderUnavailable(w, r)
 		return
@@ -280,23 +264,15 @@ func (a *app) renderSearch(w http.ResponseWriter, r *http.Request, s *state, que
 	if runes := []rune(query); len(runes) > maxQuery {
 		query = string(runes[:maxQuery])
 	}
-	folders := map[string]string{}
-	for _, f := range s.Folders {
-		folders[f.ID] = f.Name
-	}
 	words := strings.Fields(searchKey(query))
-	files := a.publicFiles(s, func(f file) bool {
-		text := searchKey(f.Name + "\n" + folders[f.FolderID])
+	files := selectViews(a.publicViews(s), func(f *fileView) bool {
 		for _, word := range words {
-			if !strings.Contains(text, word) {
+			if !strings.Contains(f.search, word) {
 				return false
 			}
 		}
 		return true
 	})
-	for i := range files {
-		files[i].Folder = folders[files[i].FolderID]
-	}
 	a.render(w, r, http.StatusOK, "home.html", publicPage{Query: query, Files: files})
 }
 
