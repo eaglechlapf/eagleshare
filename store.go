@@ -20,6 +20,8 @@ type file struct {
 	FolderID  string    `json:"folderId,omitempty"`
 	LinkID    string    `json:"linkId,omitempty"` // the upload link it came through
 	LinkTitle string    `json:"linkTitle,omitempty"`
+
+	DeleteFailed bool `json:"deleteFailed,omitempty"`
 }
 
 type folder struct {
@@ -44,6 +46,7 @@ func (s share) expired(now time.Time) bool {
 
 type state struct {
 	Files       []file       `json:"files"`
+	Trash       []file       `json:"trash,omitempty"` // deleted, but maybe still on the disk
 	Shares      []share      `json:"shares"`
 	Folders     []folder     `json:"folders,omitempty"`
 	UploadLinks []uploadLink `json:"uploadLinks,omitempty"`
@@ -75,9 +78,10 @@ func (s *state) share(id string) (share, bool) {
 // plenty for one admin, and unlike a database it needs no file locking, which
 // is unreliable on folders shared from Windows.
 type store struct {
-	mu   sync.RWMutex
-	path string
-	cur  *state // never modified in place, so readers may keep a snapshot
+	writing sync.Mutex // held during an update, while readers go on
+	mu      sync.RWMutex
+	path    string
+	cur     *state // never modified in place, so readers may keep a snapshot
 }
 
 func openStore(path string) (*store, error) {
@@ -103,13 +107,14 @@ func (s *store) snapshot() *state {
 
 // update applies fn to a copy and only makes it current once it is on disk.
 func (s *store) update(fn func(*state) error) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	b, err := json.Marshal(s.cur)
+	s.writing.Lock()
+	defer s.writing.Unlock()
+	cur := s.snapshot()
+	b, err := json.Marshal(cur)
 	if err != nil {
 		return err
 	}
-	next := &state{version: s.cur.version + 1, replaced: make(chan struct{})}
+	next := &state{version: cur.version + 1, replaced: make(chan struct{})}
 	if err := json.Unmarshal(b, next); err != nil {
 		return err
 	}
@@ -119,11 +124,16 @@ func (s *store) update(fn func(*state) error) error {
 	if b, err = json.MarshalIndent(next, "", "  "); err != nil {
 		return err
 	}
-	if err := writeFileAtomic(s.path, b); err != nil {
+	stop := timeStorage("saving the settings")
+	err = writeFileAtomic(s.path, b)
+	stop()
+	if err != nil {
 		return err
 	}
-	close(s.cur.replaced)
+	s.mu.Lock()
 	s.cur = next
+	s.mu.Unlock()
+	close(cur.replaced)
 	return nil
 }
 

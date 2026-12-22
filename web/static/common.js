@@ -111,6 +111,7 @@ async function upload(job) {
   const path = `${receiver.path}/${id}`;
   const discard = () => api('DELETE', path).catch(() => {});
   unfinished = path;
+  progress(job, 0);
   try {
     let offset = 0;
     let failures = 0;

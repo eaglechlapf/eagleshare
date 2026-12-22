@@ -25,6 +25,7 @@ const (
 	maxNameBytes   = 200
 	uploadIdleTime = 24 * time.Hour
 	chunkReadIdle  = time.Minute
+	slowStorage    = 2 * time.Second
 	maxUploads     = 100
 )
 
@@ -39,6 +40,9 @@ type upload struct {
 	path   string
 	used   time.Time // when data last arrived
 	done   bool
+
+	created   chan struct{} // closed once the file exists or createErr is set
+	createErr error
 
 	// Readable without the lock:
 	arrived   atomic.Int64 // same as offset
@@ -169,7 +173,7 @@ func (a *app) createUpload(w http.ResponseWriter, r *http.Request, link string) 
 		return
 	}
 	id := randomID()
-	u := &upload{name: cleanName(in.Name), size: in.Size, link: link, path: filepath.Join(a.cfg.UploadDir, partsDir, id), used: time.Now()}
+	u := &upload{name: cleanName(in.Name), size: in.Size, link: link, path: filepath.Join(a.cfg.UploadDir, partsDir, id), used: time.Now(), created: make(chan struct{})}
 	a.uploadsMu.Lock()
 	defer a.uploadsMu.Unlock()
 	if len(a.uploads) >= maxUploads {
@@ -179,18 +183,29 @@ func (a *app) createUpload(w http.ResponseWriter, r *http.Request, link string) 
 	if link != "" && !a.admitVisitor(w, link, in.Size) {
 		return
 	}
-	if err := os.MkdirAll(filepath.Dir(u.path), 0o700); err != nil {
-		writeDiskError(w, err)
-		return
-	}
-	f, err := os.OpenFile(u.path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o640)
-	if err != nil {
-		writeDiskError(w, err)
-		return
-	}
-	f.Close()
 	a.uploads[id] = u
+	// The browser can start sending while a slow disk is still busy with this.
+	go a.createPart(u)
 	writeJSON(w, http.StatusCreated, map[string]any{"id": id})
+}
+
+func (a *app) createPart(u *upload) {
+	diskSlots <- struct{}{}
+	stop := timeStorage("creating a file")
+	err := os.MkdirAll(filepath.Dir(u.path), 0o700)
+	if err == nil {
+		var f *os.File
+		if f, err = os.OpenFile(u.path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o640); err == nil {
+			f.Close()
+		}
+	}
+	stop()
+	<-diskSlots
+	u.createErr = err
+	close(u.created)
+	if u.cancelled.Load() { // the cleanup skipped it until now
+		a.dropCancelledUploads()
+	}
 }
 
 // findUpload only finds uploads through the link they belong to, and those of
@@ -225,6 +240,13 @@ func (a *app) lockUpload(w http.ResponseWriter, r *http.Request) *upload {
 	if u.done || u.cancelled.Load() {
 		a.release(u)
 		writeError(w, http.StatusNotFound, "This upload no longer exists.")
+		return nil
+	}
+	<-u.created
+	if u.createErr != nil {
+		u.cancelled.Store(true)
+		a.release(u)
+		writeDiskError(w, u.createErr)
 		return nil
 	}
 	return u
@@ -315,6 +337,7 @@ func (a *app) handleUploadComplete(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "The file is not complete yet.")
 		return
 	}
+	defer timeStorage("saving a file")()
 	if err := syncFile(u.path); err != nil {
 		writeDiskError(w, err)
 		return
@@ -334,7 +357,7 @@ func (a *app) handleUploadComplete(w http.ResponseWriter, r *http.Request) {
 		// Known names are skipped without asking the disk, which may be slow.
 		// Windows does not tell upper from lower case.
 		taken := make(map[string]bool, len(s.Files))
-		for _, other := range s.Files {
+		for _, other := range slices.Concat(s.Files, s.Trash) {
 			taken[strings.ToLower(other.DiskName)] = true
 		}
 		for n := 1; ; n++ {
@@ -409,7 +432,8 @@ func (a *app) dropCancelledUploads() {
 	a.dropUploads(func(u *upload) bool { return u.cancelled.Load() })
 }
 
-// dropUploads removes the matching uploads, except those receiving data.
+// dropUploads removes the matching uploads, except those receiving data or
+// still being created.
 func (a *app) dropUploads(match func(*upload) bool) {
 	a.uploadsMu.Lock()
 	defer a.uploadsMu.Unlock()
@@ -417,12 +441,21 @@ func (a *app) dropUploads(match func(*upload) bool) {
 		if !u.mu.TryLock() {
 			continue
 		}
-		if match(u) {
+		if match(u) && isClosed(u.created) {
 			u.done = true
 			os.Remove(u.path)
 			delete(a.uploads, id)
 		}
 		u.mu.Unlock()
+	}
+}
+
+func isClosed(c <-chan struct{}) bool {
+	select {
+	case <-c:
+		return true
+	default:
+		return false
 	}
 }
 
@@ -453,8 +486,9 @@ func (a *app) handleFilePublish(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// handleFilesDelete deletes one or more files. Those that no longer exist need
-// nothing more, so a repeated request succeeds as well.
+// handleFilesDelete takes files off all lists and links at once. The disk may be
+// slow, so removing them from it happens in the background. Files that no
+// longer exist need nothing more, so a repeated request succeeds as well.
 func (a *app) handleFilesDelete(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		FileIDs []string `json:"fileIds"`
@@ -462,52 +496,84 @@ func (a *app) handleFilesDelete(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, listBody, &in) {
 		return
 	}
-	// The disk may be slow, so visitors must not have to wait for it. But two
-	// deletions at once could hit a new file that has taken over a name.
-	a.deleting.Lock()
-	defer a.deleting.Unlock()
-	wanted := map[string]bool{}
+	ids := map[string]bool{}
 	for _, id := range in.FileIDs {
-		wanted[id] = true
+		ids[id] = true
 	}
-	gone := map[string]bool{}
-	failed := 0
-	var problem error
-	for _, f := range a.store.snapshot().Files {
-		if !wanted[f.ID] {
-			continue
-		}
-		if err := os.Remove(a.diskPath(f)); err != nil && !errors.Is(err, os.ErrNotExist) {
-			log.Printf("Could not delete %q: %v", f.DiskName, err)
-			failed++
-			problem = err
-			continue
-		}
-		gone[f.ID] = true
-	}
-	if len(gone) > 0 {
-		if err := a.store.update(func(s *state) error {
-			s.removeFiles(gone)
-			return nil
-		}); err != nil {
-			writeDiskError(w, err)
-			return
-		}
-	} else if problem != nil {
-		writeDiskError(w, problem)
+	if err := a.store.update(func(s *state) error {
+		s.removeFiles(ids)
+		return nil
+	}); err != nil {
+		writeDiskError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]int{"failed": failed})
+	go a.emptyTrash()
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // removeFiles also takes the files out of the links, and removes links that
 // have none left.
 func (s *state) removeFiles(ids map[string]bool) {
-	s.Files = slices.DeleteFunc(s.Files, func(f file) bool { return ids[f.ID] })
+	s.Files = slices.DeleteFunc(s.Files, func(f file) bool {
+		if ids[f.ID] {
+			s.Trash = append(s.Trash, f)
+		}
+		return ids[f.ID]
+	})
 	for i := range s.Shares {
 		s.Shares[i].FileIDs = slices.DeleteFunc(s.Shares[i].FileIDs, func(id string) bool { return ids[id] })
 	}
 	s.Shares = slices.DeleteFunc(s.Shares, func(sh share) bool { return len(sh.FileIDs) == 0 })
+}
+
+// emptyTrash removes deleted files from the disk. One that cannot be removed
+// returns to the admin's list, because it still exists. New files stay clear of
+// the names in the trash, so none of them can be hit.
+func (a *app) emptyTrash() {
+	a.trashMu.Lock()
+	defer a.trashMu.Unlock()
+	for {
+		trash := a.store.snapshot().Trash
+		if len(trash) == 0 {
+			return
+		}
+		done, failed := map[string]bool{}, map[string]bool{}
+		for _, f := range trash {
+			stop := timeStorage("deleting a file")
+			err := os.Remove(a.diskPath(f))
+			stop()
+			done[f.ID] = true
+			if err != nil && !errors.Is(err, os.ErrNotExist) {
+				log.Printf("Could not delete %q: %v", f.DiskName, err)
+				failed[f.ID] = true
+			}
+		}
+		if err := a.store.update(func(s *state) error {
+			s.Trash = slices.DeleteFunc(s.Trash, func(f file) bool {
+				if failed[f.ID] {
+					f.Public, f.DeleteFailed = false, true
+					s.Files = append(s.Files, f)
+				}
+				return done[f.ID]
+			})
+			return nil
+		}); err != nil {
+			log.Printf("Storage error: %v", err) // the next start tries again
+			return
+		}
+	}
+}
+
+// timeStorage reports accesses that keep people waiting. The log then shows
+// whether the storage is slow or the way to the server.
+func timeStorage(what string) (stop func()) {
+	start := time.Now()
+	return func() {
+		if d := time.Since(start); d > slowStorage {
+			log.Printf("NOTE: The storage is slow: %s took %.1f seconds. "+
+				"Possible reasons are a drive that was asleep, a network drive or a virus scanner.", what, d.Seconds())
+		}
+	}
 }
 
 func writeDiskError(w http.ResponseWriter, err error) {

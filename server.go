@@ -46,7 +46,7 @@ type app struct {
 	loginTotal *limiter
 	shareLimit *limiter
 
-	deleting sync.Mutex // held while files are deleted
+	trashMu sync.Mutex // held while deleted files are removed from the disk
 
 	uploadsMu sync.Mutex
 	uploads   map[string]*upload
@@ -123,6 +123,7 @@ func assetVersion() (string, error) {
 func (a *app) cleanupLoop(ctx context.Context) {
 	t := time.NewTicker(time.Hour)
 	defer t.Stop()
+	go a.emptyTrash() // what the last run did not get to
 	save := time.NewTicker(30 * time.Second)
 	defer save.Stop()
 	for {
@@ -292,7 +293,8 @@ type fileView struct {
 	Size      int64     `json:"size"`
 	CreatedAt time.Time `json:"createdAt"`
 	Public    bool      `json:"public"`
-	Missing   bool      `json:"missing"` // removed from the folder on the host
+	Missing   bool      `json:"missing"`   // removed from the folder on the host
+	Undeleted bool      `json:"undeleted"` // deleting it failed
 	FolderID  string    `json:"folderId"`
 	LinkID    string    `json:"linkId"` // set if a visitor sent it
 	LinkTitle string    `json:"linkTitle"`
@@ -315,7 +317,7 @@ type shareView struct {
 func describe(f file) fileView {
 	return fileView{
 		ID: f.ID, Name: f.Name, DiskName: f.DiskName, Size: f.Size, CreatedAt: f.CreatedAt,
-		Public: f.Public, FolderID: f.FolderID, LinkID: f.LinkID, LinkTitle: f.LinkTitle,
+		Public: f.Public, FolderID: f.FolderID, LinkID: f.LinkID, LinkTitle: f.LinkTitle, Undeleted: f.DeleteFailed,
 	}
 }
 

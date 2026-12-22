@@ -370,7 +370,8 @@ func TestUploadShareDownload(t *testing.T) {
 		t.Errorf("downloads %d, want 2", got.Downloads)
 	}
 
-	c.api(200, "POST", "/api/files/delete", map[string]any{"fileIds": []string{f1.ID}}, nil)
+	c.api(204, "POST", "/api/files/delete", map[string]any{"fileIds": []string{f1.ID}}, nil)
+	a.emptyTrash()
 	if status, _, _ := guest.do("GET", "/s/"+sh.ID+"/file/"+f1.ID, nil); status != 404 {
 		t.Errorf("deleted file: %d", status)
 	}

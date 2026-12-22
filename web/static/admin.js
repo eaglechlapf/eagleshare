@@ -209,6 +209,7 @@ function fileRow(file) {
   });
   const busy = deleting.has(file.id);
   const meta = busy ? t('Deleting …') : [
+    file.undeleted && t('Could not be deleted, see the container log'),
     ...(file.missing ? [t('Missing from the upload folder')] : [formatSize(file.size), formatDate(file.createdAt), file.public && t('public')]),
     file.linkId && (file.linkTitle ? t('received via “{title}”', { title: file.linkTitle }) : t('received via upload link')),
     file.diskName !== file.name && t('stored as {name}', { name: file.diskName }),
@@ -253,8 +254,7 @@ async function deleteFiles(ids) {
     unselect(ids);
     show();
     try {
-      const { failed } = await api('POST', '/api/files/delete', { fileIds: ids });
-      if (failed) throw new Error(count(failed, '{n} file could not be deleted. See the container log for details.', '{n} files could not be deleted. See the container log for details.'));
+      await api('POST', '/api/files/delete', { fileIds: ids });
       // They disappear at once, however long the next answer takes. Answers
       // from before the deletion must not bring them back.
       shown = ++requested;
