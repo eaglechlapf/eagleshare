@@ -58,7 +58,7 @@ async function refresh() {
 
 // Rendering replaces the rows, but whoever uses the keyboard stays in place.
 function keepFocus(action) {
-  const controls = 'button, input, summary';
+  const controls = 'a, button, input, summary';
   const active = document.activeElement;
   const place = active?.closest('main [data-id]');
   const index = place && [...place.querySelectorAll(controls)].indexOf(active);
@@ -86,7 +86,7 @@ async function follow() {
 // A new row moves the others. That must not put a different button under the
 // pointer just before the click, so wait until it has left the buttons.
 async function pointerAway() {
-  for (let i = 0; i < 25 && document.querySelector('main .rows button:hover, main .rows input:hover, main .folder button:hover'); i++) await sleep(200);
+  for (let i = 0; i < 25 && document.querySelector('main .rows .button:hover, main .rows button:hover, main .rows input:hover, main .folder button:hover'); i++) await sleep(200);
 }
 
 function render() {
@@ -161,6 +161,8 @@ function row(id, off, ...content) {
   return li;
 }
 
+const downloadUrl = (id) => `/api/files/${id}/download`;
+
 function fileRow(file) {
   const box = el('input', { type: 'checkbox', id: `file-${file.id}`, checked: selected.has(file.id), disabled: file.missing });
   box.addEventListener('change', () => {
@@ -184,7 +186,9 @@ function fileRow(file) {
     if (links) text.push(count(links, 'It is part of {n} link and will no longer be available there.', 'It is part of {n} links and will no longer be available there.'));
     if (await confirmDelete(t('Delete file?'), text.join(' '), t('Delete file'))) await run(() => api('DELETE', `/api/files/${file.id}`));
   }, t('Delete {name}', { name: file.name }));
-  return row(file.id, file.missing, box, label, el('div', { className: 'buttons' }, ...(file.missing ? [] : [publish]), remove));
+  const download = el('a', { className: 'button quiet', href: downloadUrl(file.id), download: '', textContent: t('Download') });
+  download.setAttribute('aria-label', t('Download {name}', { name: file.name }));
+  return row(file.id, file.missing, box, label, el('div', { className: 'buttons' }, ...(file.missing ? [] : [download, publish]), remove));
 }
 
 function shareRow(share) {
@@ -383,6 +387,16 @@ function pickerRow(file) {
 $('picker-filter').addEventListener('input', renderPicker);
 $('picker-filter').addEventListener('keydown', (e) => { if (e.key === 'Enter') e.preventDefault(); }); // would save the link
 
+$('selection-download').addEventListener('click', async () => {
+  try {
+    showProblem(null);
+    const ids = [...selected];
+    const href = ids.length === 1 ? downloadUrl(ids[0]) : `/api/zips/${(await api('POST', '/api/zips', { fileIds: ids })).id}`;
+    el('a', { href, download: '' }).click();
+  } catch (err) {
+    showProblem(err);
+  }
+});
 $('selection-clear').addEventListener('click', () => { selected.clear(); render(); });
 $('selection-share').addEventListener('click', () => {
   chosen = [...selected];

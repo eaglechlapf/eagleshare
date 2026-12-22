@@ -10,6 +10,7 @@ A self-hosted service for sharing files. You upload files in the browser and sen
 - Upload links through which others can send you files, optionally with a password, an expiry date, a maximum file size and a maximum number of files
 - Start page with the files you explicitly publish, sorted into folders and searchable
 - Large files: an upload continues by itself after the connection drops
+- The admin can download every file, or several as a ZIP
 - The admin page shows new files at once, without reloading
 - Light and dark mode, also on the phone
 - Interface in English or German, depending on the browser's language, with a switch on every page

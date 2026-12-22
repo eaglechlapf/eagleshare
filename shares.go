@@ -241,24 +241,34 @@ func (a *app) handleShareZip(w http.ResponseWriter, r *http.Request) {
 	if sh.Title != "" {
 		name = sh.Title
 	}
-	attachment(w, cleanName(name+".zip"), "application/zip")
-	if r.Method == http.MethodHead {
-		return
+	if r.Method == http.MethodGet {
+		a.countDownload(sh.ID)
 	}
-	a.countDownload(sh.ID)
-	z := zip.NewWriter(newIdleWriter(w))
-	used := map[string]bool{}
-	for _, id := range sh.FileIDs {
-		f, ok := s.file(id)
-		if !ok {
-			continue
-		}
+	a.serveZip(w, r, name, sh.FileIDs, func(id string) (file, bool) {
 		// A long download must not deliver what the admin has taken back.
 		current, ok := a.store.snapshot().share(sh.ID)
 		if !ok || current.PasswordHash != sh.PasswordHash {
 			panic(http.ErrAbortHandler)
 		}
 		if !slices.Contains(current.FileIDs, id) {
+			return file{}, false
+		}
+		return s.file(id)
+	})
+}
+
+// serveZip asks find for each file only when its turn comes, and leaves out
+// those it does not return.
+func (a *app) serveZip(w http.ResponseWriter, r *http.Request, name string, ids []string, find func(id string) (file, bool)) {
+	attachment(w, cleanName(name+".zip"), "application/zip")
+	if r.Method == http.MethodHead {
+		return
+	}
+	z := zip.NewWriter(newIdleWriter(w))
+	used := map[string]bool{}
+	for _, id := range ids {
+		f, ok := find(id)
+		if !ok {
 			continue
 		}
 		if err := a.addToZip(z, f, used); err != nil {

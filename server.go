@@ -55,6 +55,7 @@ type app struct {
 	proxyHint sync.Once
 
 	lists fileLists
+	zips  zips
 
 	stopping <-chan struct{} // closed when the service shuts down
 
@@ -92,6 +93,7 @@ func newApp(cfg config, st *store) (*app, error) {
 		uploads:    map[string]*upload{},
 		downloads:  map[string]int64{},
 		lists:      fileLists{m: map[string]*fileList{}},
+		zips:       zips{m: map[string]zipOrder{}},
 		freeSpace:  func() (int64, bool) { return freeDiskSpace(cfg.UploadDir) },
 	}, nil
 }
@@ -176,6 +178,9 @@ func (a *app) handler() http.Handler {
 	}
 	admin("POST /api/logout", a.handleLogout)
 	admin("GET /api/state", a.handleState)
+	mux.Handle("GET /api/files/{id}/download", a.requireAdmin(http.HandlerFunc(a.handleFileDownload)))
+	admin("POST /api/zips", a.handleZipCreate)
+	mux.Handle("GET /api/zips/{id}", a.requireAdmin(http.HandlerFunc(a.handleZipDownload)))
 	admin("GET /api/changes", a.handleChanges)
 	admin("POST /api/uploads", a.handleUploadCreate)
 	admin("GET /api/uploads/{id}", a.handleUploadStatus)
