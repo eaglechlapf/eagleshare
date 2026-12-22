@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"html"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/cookiejar"
@@ -15,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -471,9 +473,21 @@ func TestUploadChecks(t *testing.T) {
 	c.api(204, "DELETE", path, nil, nil)
 	c.api(404, "GET", path, nil, nil)
 	c.api(201, "POST", "/api/uploads", map[string]any{"name": "b", "size": 4}, nil)
+	waitForParts(a)
 	a.dropStaleUploads(0)
 	if left, _ := os.ReadDir(filepath.Join(a.cfg.UploadDir, partsDir)); len(left) != 0 {
 		t.Errorf("leftovers: %v", left)
+	}
+}
+
+// waitForParts waits until the files of all unfinished uploads are created,
+// which happens in the background.
+func waitForParts(a *app) {
+	a.uploadsMu.Lock()
+	uploads := slices.Collect(maps.Values(a.uploads))
+	a.uploadsMu.Unlock()
+	for _, u := range uploads {
+		<-u.created
 	}
 }
 

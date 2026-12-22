@@ -264,6 +264,7 @@ func TestCancelBusyUpload(t *testing.T) {
 	link := c.uploadLink(nil)
 	path := c.startSending(201, link, "a", 5)
 	u := a.uploads[path[strings.LastIndex(path, "/")+1:]]
+	<-u.created
 	u.mu.Lock()
 	c.api(204, "DELETE", path, nil, nil)
 	a.release(u)
