@@ -64,19 +64,27 @@ const byName = (a, b) => a.name.localeCompare(b.name, LOCALE);
 // Ignores case and accents, like the search on the public page.
 const searchKey = (text) => text.toLowerCase().normalize('NFD').replace(/\p{Mn}/gu, '').replaceAll('ß', 'ss');
 
-function renderFiles() {
-  const words = searchKey($('filter').value).split(/\s+/).filter(Boolean);
+const searchWords = (query) => searchKey(query).split(/\s+/).filter(Boolean);
+
+function fileFilter(query) {
+  const words = searchWords(query);
   const names = new Map(data.folders.map((f) => [f.id, f.name]));
-  const matches = data.files.filter((f) => {
+  return (f) => {
     const text = searchKey(`${f.name}\n${names.get(f.folderId) || ''}`);
     return words.every((word) => text.includes(word));
-  });
+  };
+}
+
+function renderFiles() {
+  const searching = searchWords($('filter').value).length > 0;
+  const known = new Set(data.folders.map((f) => f.id));
+  const matches = data.files.filter(fileFilter($('filter').value));
   const folders = data.folders.toSorted(byName)
     .map((folder) => ({ folder, files: matches.filter((f) => f.folderId === folder.id) }))
-    .filter(({ files }) => files.length || !words.length);
+    .filter(({ files }) => files.length || !searching);
   $('filter').hidden = data.files.length === 0;
-  $('folders').replaceChildren(...folders.map(({ folder, files }) => folderGroup(folder, files, words.length > 0)));
-  $('files').replaceChildren(...matches.filter((f) => !names.has(f.folderId)).map(fileRow));
+  $('folders').replaceChildren(...folders.map(({ folder, files }) => folderGroup(folder, files, searching)));
+  $('files').replaceChildren(...matches.filter((f) => !known.has(f.folderId)).map(fileRow));
   $('files-empty').hidden = data.files.length > 0 && matches.length > 0;
   $('files-empty').textContent = data.files.length ? t('No file found.') : t('No files yet. Upload the first one above.');
 }
@@ -139,8 +147,8 @@ function shareRow(share) {
     count(share.downloads, '{n} download', '{n} downloads'),
   ].filter(Boolean).join(' · ');
   return linkRow(name, meta, `/s/${share.id}`, share.expired, t('The link to “{name}” will stop working. The files are kept.', { name }), `/api/shares/${share.id}`, () => {
-    showFileNames(files);
     openLinkForm(shareForm, share);
+    openPicker(share); // after the form was reset
   });
 }
 
@@ -284,14 +292,53 @@ for (const form of [shareForm, receiveForm]) {
   form.removePassword.addEventListener('change', () => { form.password.disabled = form.removePassword.checked; });
 }
 
-function showFileNames(files) {
-  const names = files.map((f) => f.name);
-  $('share-files').textContent = names.length > 3 ? t('{names} and {n} more', { names: names.slice(0, 2).join(', '), n: names.length - 2 }) : names.join(', ');
+// The files of a link that is being changed.
+const picked = new Set();
+let pickerFiles = [];
+
+function openPicker(share) {
+  picked.clear();
+  for (const id of share.fileIds) picked.add(id);
+  // Those in the link come first. A missing file can be removed, but not added.
+  pickerFiles = [...data.files.filter((f) => picked.has(f.id)), ...data.files.filter((f) => !picked.has(f.id) && !f.missing)];
+  $('picker-filter').value = '';
+  $('picker-filter').hidden = pickerFiles.length < 8;
+  $('share-files').hidden = true;
+  $('share-picker').hidden = false;
+  renderPicker();
 }
+
+function renderPicker() {
+  const matches = pickerFiles.filter(fileFilter($('picker-filter').value));
+  $('picker-files').replaceChildren(...matches.map(pickerRow));
+  $('picker-empty').hidden = matches.length > 0;
+  renderPickerCount();
+}
+
+function renderPickerCount() {
+  $('picker-count').textContent = count(picked.size, '{n} file selected', '{n} files selected');
+}
+
+function pickerRow(file) {
+  const box = el('input', { type: 'checkbox', checked: picked.has(file.id) });
+  box.addEventListener('change', () => {
+    if (box.checked) picked.add(file.id); else picked.delete(file.id);
+    renderPickerCount();
+  });
+  const folder = data.folders.find((f) => f.id === file.folderId)?.name;
+  const meta = [file.missing ? t('Missing from the upload folder') : formatSize(file.size), folder].filter(Boolean).join(' · ');
+  return el('li', {}, el('label', { className: 'check' }, box, el('span', {}, file.name, el('small', { textContent: meta }))));
+}
+
+$('picker-filter').addEventListener('input', renderPicker);
+$('picker-filter').addEventListener('keydown', (e) => { if (e.key === 'Enter') e.preventDefault(); }); // would save the link
 
 $('selection-clear').addEventListener('click', () => { selected.clear(); render(); });
 $('selection-share').addEventListener('click', () => {
-  showFileNames(data.files.filter((f) => selected.has(f.id)));
+  const names = data.files.filter((f) => selected.has(f.id)).map((f) => f.name);
+  $('share-files').textContent = names.length > 3 ? t('{names} and {n} more', { names: names.slice(0, 2).join(', '), n: names.length - 2 }) : names.join(', ');
+  $('share-files').hidden = false;
+  $('share-picker').hidden = true;
   openLinkForm(shareForm);
 });
 shareForm.addEventListener('submit', async (e) => {
@@ -299,7 +346,7 @@ shareForm.addEventListener('submit', async (e) => {
   let share;
   await submitDialog(shareForm, async () => {
     if (editing) {
-      await api('PUT', `/api/shares/${editing.id}`, linkOptions(shareForm));
+      await api('PUT', `/api/shares/${editing.id}`, { ...linkOptions(shareForm), fileIds: [...picked] });
       return;
     }
     share = await api('POST', '/api/shares', { ...linkOptions(shareForm), fileIds: [...selected] });

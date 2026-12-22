@@ -87,6 +87,13 @@ input:not([type="checkbox"], [type="file"]), select {
 }
 .buttons { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .5rem; }
 
+fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
+legend { padding: 0; margin-bottom: .375rem; font-weight: 600; }
+#picker-filter { margin-bottom: .5rem; }
+#picker-files { max-height: 13rem; overflow-y: auto; border: 1px solid var(--line); border-radius: .625rem; }
+#picker-files li + li { border-top: 1px solid var(--line); }
+#picker-files .check { padding: .5rem .875rem; font-weight: 400; cursor: pointer; }
+#picker-files .check span { min-width: 0; overflow-wrap: anywhere; }
 .pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: 1.125rem; }
 .joined { display: flex; gap: .5rem; }
 .joined input { flex: 1; min-width: 0; }

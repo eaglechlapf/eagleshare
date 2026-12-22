@@ -41,6 +41,12 @@
   <form id="share-form" class="stack">
     <h2 id="share-heading">{{t "Create link"}}</h2>
     <p class="lead" id="share-files"></p>
+    <fieldset id="share-picker" hidden>
+      <legend>{{t "Files"}} <small id="picker-count" aria-live="polite"></small></legend>
+      <input type="search" id="picker-filter" placeholder="{{t "Search files"}}" aria-label="{{t "Search files"}}" autocomplete="off">
+      <ul id="picker-files"></ul>
+      <p class="hint" id="picker-empty" hidden>{{t "No file found."}}</p>
+    </fieldset>
     {{template "link-fields" (t "optional, shown to recipients")}}
     <p class="error" role="alert" hidden></p>
     <div class="buttons"><button type="button" class="quiet" data-close>{{t "Cancel"}}</button><button class="primary">{{t "Create link"}}</button></div>

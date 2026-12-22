@@ -13,6 +13,28 @@ import (
 
 const downloadIdle = 2 * time.Minute
 
+var errFileGone = errors.New("file does not exist")
+
+// setFiles leaves out duplicates and refuses files that do not exist.
+func (sh *share) setFiles(s *state, ids []string) error {
+	known := make(map[string]bool, len(s.Files))
+	for _, f := range s.Files {
+		known[f.ID] = true
+	}
+	seen := map[string]bool{}
+	sh.FileIDs = nil
+	for _, id := range ids {
+		if !known[id] {
+			return errFileGone
+		}
+		if !seen[id] {
+			seen[id] = true
+			sh.FileIDs = append(sh.FileIDs, id)
+		}
+	}
+	return nil
+}
+
 func (a *app) handleShareCreate(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		linkOptions
@@ -30,23 +52,14 @@ func (a *app) handleShareCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sh := share{ID: randomID(), Title: in.Title, PasswordHash: hash, CreatedAt: time.Now().UTC(), ExpiresAt: in.ExpiresAt}
-	seen := map[string]bool{}
-	for _, id := range in.FileIDs {
-		if !seen[id] {
-			seen[id] = true
-			sh.FileIDs = append(sh.FileIDs, id)
-		}
-	}
 	err := a.store.update(func(s *state) error {
-		for _, id := range sh.FileIDs {
-			if _, ok := s.file(id); !ok {
-				return errNotFound
-			}
+		if err := sh.setFiles(s, in.FileIDs); err != nil {
+			return err
 		}
 		s.Shares = append(s.Shares, sh)
 		return nil
 	})
-	if errors.Is(err, errNotFound) {
+	if errors.Is(err, errFileGone) {
 		writeError(w, http.StatusConflict, "One of the files no longer exists.")
 		return
 	}
@@ -57,10 +70,16 @@ func (a *app) handleShareCreate(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, viewShare(sh))
 }
 
-// handleShareUpdate changes the options, not the files.
 func (a *app) handleShareUpdate(w http.ResponseWriter, r *http.Request) {
-	var in linkChanges
-	if !readJSON(w, r, smallBody, &in) {
+	var in struct {
+		linkChanges
+		FileIDs []string `json:"fileIds"` // left out: the files stay
+	}
+	if !readJSON(w, r, listBody, &in) {
+		return
+	}
+	if in.FileIDs != nil && len(in.FileIDs) == 0 {
+		writeError(w, http.StatusBadRequest, "Please select at least one file.")
 		return
 	}
 	id := r.PathValue("id")
@@ -78,11 +97,18 @@ func (a *app) handleShareUpdate(w http.ResponseWriter, r *http.Request) {
 			if sh := &s.Shares[i]; sh.ID == id {
 				sh.Title, sh.ExpiresAt = in.Title, in.ExpiresAt
 				sh.PasswordHash = in.newHash(hash, sh.PasswordHash)
+				if in.FileIDs != nil {
+					return sh.setFiles(s, in.FileIDs)
+				}
 				return nil
 			}
 		}
 		return errNotFound
 	})
+	if errors.Is(err, errFileGone) {
+		writeError(w, http.StatusConflict, "One of the files no longer exists.")
+		return
+	}
 	answerLinkUpdate(w, err)
 }
 

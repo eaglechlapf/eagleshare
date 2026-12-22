@@ -96,3 +96,30 @@ func TestChangeUploadLink(t *testing.T) {
 	c.api(400, "PUT", api, map[string]any{"maxFiles": 1001}, nil)
 	c.api(404, "PUT", "/api/upload-links/nope", map[string]any{}, nil)
 }
+
+func TestChangeFilesOfShare(t *testing.T) {
+	a, c := newTestApp(t)
+	c.login()
+	one, two, three := c.upload("1.txt", "one"), c.upload("2.txt", "two"), c.upload("3.txt", "three")
+	var sh shareView
+	c.api(201, "POST", "/api/shares", map[string]any{"title": "T", "fileIds": []string{one.ID, two.ID}}, &sh)
+	api := "/api/shares/" + sh.ID
+	v := newClient(t, c.base)
+	status := func(f fileView) int {
+		code, _, _ := v.do("GET", "/s/"+sh.ID+"/file/"+f.ID, nil)
+		return code
+	}
+	c.api(204, "PUT", api, map[string]any{"title": "T", "fileIds": []string{two.ID, three.ID, three.ID}}, nil)
+	if status(one) != 404 || status(two) != 200 || status(three) != 200 {
+		t.Errorf("after the change: %d %d %d", status(one), status(two), status(three))
+	}
+	if got, _ := a.store.snapshot().share(sh.ID); len(got.FileIDs) != 2 {
+		t.Errorf("files: %v", got.FileIDs)
+	}
+	// Nothing changes, not even the title, if a file is wrong or none is left.
+	c.api(409, "PUT", api, map[string]any{"title": "X", "fileIds": []string{one.ID, "nope"}}, nil)
+	c.api(400, "PUT", api, map[string]any{"title": "X", "fileIds": []string{}}, nil)
+	if got, _ := a.store.snapshot().share(sh.ID); len(got.FileIDs) != 2 || got.Title != "T" {
+		t.Errorf("after refused changes: %+v", got)
+	}
+}
