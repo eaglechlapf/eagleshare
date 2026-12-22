@@ -1,0 +1,29 @@
+name: Known vulnerabilities
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  govulncheck:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # EagleShare uses no other modules, so what can be vulnerable is Go itself.
+      # The check runs in the build stage of the Dockerfile: that is the Go
+      # version the program is really built with.
+      - name: Build the program
+        run: docker build --pull --target build --tag eagleshare-build .
+
+      - name: Look for known vulnerabilities
+        run: |
+          docker run --rm eagleshare-build go version
+          docker run --rm eagleshare-build go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
