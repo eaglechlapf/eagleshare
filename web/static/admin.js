@@ -48,13 +48,39 @@ let requested = 0;
 let shown = 0;
 
 async function refresh() {
+  await load();
+}
+
+// For changes that do not come from a click: rows must not move while somebody
+// is about to click, or the click would hit another file.
+async function refreshQuietly() {
+  await load(pointerAway);
+}
+
+async function load(ready) {
   const number = ++requested;
   const state = await api('GET', '/api/state');
+  await ready?.();
   if (number < shown) return; // a later request was faster
   shown = number;
   data = state;
+  const order = () => [...document.querySelectorAll('main [data-id]')].map((row) => row.dataset.id).join();
+  const before = order();
   keepFocus(render);
+  if (before && order() !== before) ignoreClicks();
 }
+
+// Those who aimed at a row before it moved get a moment to look again.
+let ignoreUntil = 0;
+function ignoreClicks() {
+  ignoreUntil = performance.now() + 500;
+}
+addEventListener('click', (e) => {
+  // The keyboard (detail 0) is safe, because the focus moves with its row.
+  if (e.detail === 0 || performance.now() > ignoreUntil || !e.target.closest('main [data-id]')) return;
+  e.preventDefault();
+  e.stopPropagation();
+}, true);
 
 // Rendering replaces the rows, but whoever uses the keyboard stays in place.
 function keepFocus(action) {
@@ -73,9 +99,7 @@ async function follow() {
       while (document.hidden) await new Promise((resolve) => { document.addEventListener('visibilitychange', resolve, { once: true }); });
       const { version } = await api('GET', `/api/changes?version=${data.version}`);
       if (data.version >= version) continue; // already shown, it was a change from this page
-      await pointerAway();
-      if (data.version >= version) continue;
-      await refresh();
+      await refreshQuietly();
       await sleep(1000); // many files at once need no more than this
     } catch {
       await sleep(5000);
@@ -83,10 +107,10 @@ async function follow() {
   }
 }
 
-// A new row moves the others. That must not put a different button under the
-// pointer just before the click, so wait until it has left the buttons.
+// Waits until the pointer has left the buttons. On touch screens the last one
+// tapped counts as hovered for good, so there only ignoreClicks helps.
 async function pointerAway() {
-  for (let i = 0; i < 25 && document.querySelector('main .rows .button:hover, main .rows button:hover, main .rows input:hover, main .folder button:hover'); i++) await sleep(200);
+  while (matchMedia('(hover: hover)').matches && document.querySelector('main .rows .button:hover, main .rows button:hover, main .rows input:hover, main .folder button:hover')) await sleep(200);
 }
 
 function render() {
@@ -246,10 +270,11 @@ async function run(action) {
 
 receiver = {
   path: '/api/uploads',
-  async onDone(job, file) {
+  onDone(job, file) {
     selected.add(file.id);
     job.row.remove();
-    await refresh();
+    ignoreClicks();
+    refreshQuietly().catch(showProblem); // the next upload need not wait for this
   },
 };
 
@@ -438,7 +463,7 @@ receiveForm.addEventListener('submit', async (e) => {
 
 // Files may have been removed from the folder on the host, which nothing reports.
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden) refresh().catch(() => {});
+  if (!document.hidden) refreshQuietly().catch(() => {});
 });
 
 // --- Folders ---------------------------------------------------------------

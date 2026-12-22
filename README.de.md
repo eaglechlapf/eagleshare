@@ -135,7 +135,7 @@ location / {
 - Unter Docker Desktop (Windows, macOS) und hinter einem Proxy ohne `TRUST_PROXY` sieht EagleShare meist alle Besucher unter derselben Adresse. Dann gilt die Sperre für alle gemeinsam: Fremde Fehlversuche können einen neuen Browser oder die Empfänger eines Links mit Passwort für 5 Minuten aussperren.
 - Von einer öffentlichen Adresse sind höchstens 100 Verbindungen gleichzeitig möglich. Hinter einem Proxy muss dieser die Verbindungen pro Besucher begrenzen.
 - Uploads über Upload-Links lassen immer mindestens 1 GB auf dem Datenträger frei. Ohne Grenzen für Größe und Anzahl kann ihn sonst jeder mit dem Link füllen. Setze deshalb Grenzen, wenn viele den Link kennen.
-- Verknüpfungen und ähnliche Dateien, die Windows schon beim Öffnen des Ordners auswertet (etwa `.lnk`, `.url`, `desktop.ini`), werden mit der Endung `.blocked` gespeichert, wenn sie über einen Upload-Link kommen.
+- Verknüpfungen und ähnliche Dateien, die Windows schon beim Öffnen des Ordners auswertet (etwa `.lnk`, `.url`, `desktop.ini`), werden mit der Endung `.blocked` gespeichert und heruntergeladen, wenn sie über einen Upload-Link kommen.
 - Ein Download, der vor dem Ablauf des Links begonnen hat, darf noch fertig werden. Löschst du den Link oder änderst sein Passwort, bricht ein laufender ZIP-Download bei der nächsten Datei ab.
 - Link-Passwörter werden nur als Hash gespeichert (PBKDF2). Links enthalten 128 Bit Zufall und sind nicht zu erraten.
 - Das Admin-Passwort steht im Klartext in der `.env`. Schütze die Datei entsprechend. Alternativ liest EagleShare es aus der Datei, die `ADMIN_PASSWORD_FILE` nennt.

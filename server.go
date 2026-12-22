@@ -178,9 +178,9 @@ func (a *app) handler() http.Handler {
 	}
 	admin("POST /api/logout", a.handleLogout)
 	admin("GET /api/state", a.handleState)
-	mux.Handle("GET /api/files/{id}/download", a.requireAdmin(http.HandlerFunc(a.handleFileDownload)))
+	mux.Handle("GET /api/files/{id}/download", ownPage(a.requireAdmin(http.HandlerFunc(a.handleFileDownload)).ServeHTTP))
 	admin("POST /api/zips", a.handleZipCreate)
-	mux.Handle("GET /api/zips/{id}", a.requireAdmin(http.HandlerFunc(a.handleZipDownload)))
+	mux.Handle("GET /api/zips/{id}", ownPage(a.requireAdmin(http.HandlerFunc(a.handleZipDownload)).ServeHTTP))
 	admin("GET /api/changes", a.handleChanges)
 	admin("POST /api/uploads", a.handleUploadCreate)
 	admin("GET /api/uploads/{id}", a.handleUploadStatus)
@@ -365,6 +365,10 @@ func (a *app) handleChanges(w http.ResponseWriter, r *http.Request) {
 		case <-time.After(changesWait):
 		case <-a.stopping:
 		case <-r.Context().Done():
+			return
+		}
+		if !a.isAdmin(r) { // signed out meanwhile
+			writeError(w, http.StatusUnauthorized, "Please sign in again.")
 			return
 		}
 	}

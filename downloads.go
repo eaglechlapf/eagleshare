@@ -8,7 +8,19 @@ import (
 
 // Downloads of the admin. They start like links, which cannot carry our
 // header. That is fine: they change nothing, and the browser does not send the
-// session cookie along with requests from other sites.
+// session cookie along with requests from other sites. ownPage also keeps out
+// other subdomains, which count as the same site.
+
+func ownPage(next http.HandlerFunc) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Browsers leave the header out on plain http.
+		if from := r.Header.Get("Sec-Fetch-Site"); from != "" && from != "same-origin" && from != "none" {
+			writeError(w, http.StatusForbidden, "Request refused.")
+			return
+		}
+		next(w, r)
+	})
+}
 
 func (a *app) handleFileDownload(w http.ResponseWriter, r *http.Request) {
 	f, ok := a.store.snapshot().file(r.PathValue("id"))
@@ -85,5 +97,10 @@ func (a *app) handleZipDownload(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "This download is no longer available.")
 		return
 	}
-	a.serveZip(w, r, "EagleShare", ids, func(id string) (file, bool) { return a.store.snapshot().file(id) })
+	a.serveZip(w, r, "EagleShare", ids, func(id string) (file, bool) {
+		if !a.isAdmin(r) { // signed out meanwhile
+			panic(http.ErrAbortHandler)
+		}
+		return a.store.snapshot().file(id)
+	})
 }

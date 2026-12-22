@@ -350,11 +350,18 @@ var activeOnWindows = map[string]bool{
 	".library-ms": true, ".search-ms": true, ".searchconnector-ms": true, ".contact": true, ".settingcontent-ms": true, ".appref-ms": true,
 }
 
-// harmlessName is the name on the disk for a file from a visitor. The name
-// people see and download stays as it is.
+// harmlessName is the name on the disk and in downloads for a file from a
+// visitor. The pages show the original name.
 func harmlessName(name string) string {
 	if activeOnWindows[strings.ToLower(filepath.Ext(name))] || strings.EqualFold(name, "desktop.ini") {
 		return name + ".blocked"
 	}
 	return name
+}
+
+func (f file) downloadName() string {
+	if f.LinkID != "" {
+		return harmlessName(f.Name)
+	}
+	return f.Name
 }

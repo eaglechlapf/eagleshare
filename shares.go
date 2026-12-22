@@ -227,7 +227,7 @@ func (a *app) serveFile(w http.ResponseWriter, r *http.Request, f file) bool {
 		return false
 	}
 	defer h.Close()
-	attachment(w, f.Name, "application/octet-stream")
+	attachment(w, f.downloadName(), "application/octet-stream")
 	http.ServeContent(newIdleWriter(w), r, "", info.ModTime(), h)
 	return true
 }
@@ -290,9 +290,9 @@ func (a *app) addToZip(z *zip.Writer, f file, used map[string]bool) error {
 		return nil // the page already shows it as unavailable
 	}
 	defer h.Close()
-	name := f.Name
+	name := f.downloadName()
 	for n := 2; used[strings.ToLower(name)]; n++ {
-		name = numbered(f.Name, n)
+		name = numbered(f.downloadName(), n)
 	}
 	used[strings.ToLower(name)] = true
 	// Stored without compression: most shared files are compressed already.
