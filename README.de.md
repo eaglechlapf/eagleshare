@@ -10,6 +10,7 @@ Selbst gehosteter Dienst zum Teilen von Dateien. Du lädst Dateien im Browser ho
 - Upload-Links, über die dir andere Dateien senden können, wahlweise mit Passwort, Ablaufdatum, Höchstgröße und Höchstzahl der Dateien
 - Startseite mit Dateien, die du ausdrücklich veröffentlichst, sortiert in Ordner und mit Suche
 - Große Dateien: Der Upload läuft nach einem Verbindungsabbruch von selbst weiter
+- Die Verwaltung zeigt neue Dateien sofort an, ohne Neuladen
 - Heller und dunkler Modus, auch auf dem Handy
 - Oberfläche auf Deutsch oder Englisch, je nach Sprache des Browsers und auf jeder Seite umschaltbar
 - Die Dateien liegen unter ihrem normalen Namen in einem Ordner deiner Wahl

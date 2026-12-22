@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strconv"
 	"sync"
 	"syscall"
 	"time"
@@ -54,6 +55,8 @@ type app struct {
 	proxyHint sync.Once
 
 	lists fileLists
+
+	stopping <-chan struct{} // closed when the service shuts down
 
 	freeSpace func() (int64, bool) // on the disk with the upload folder
 }
@@ -173,6 +176,7 @@ func (a *app) handler() http.Handler {
 	}
 	admin("POST /api/logout", a.handleLogout)
 	admin("GET /api/state", a.handleState)
+	admin("GET /api/changes", a.handleChanges)
 	admin("POST /api/uploads", a.handleUploadCreate)
 	admin("GET /api/uploads/{id}", a.handleUploadStatus)
 	admin("PUT /api/uploads/{id}", a.handleUploadChunk)
@@ -339,7 +343,27 @@ func (a *app) handleState(w http.ResponseWriter, r *http.Request) {
 	}
 	newestFirst(files)
 	sort.SliceStable(shares, func(i, j int) bool { return shares[i].CreatedAt.After(shares[j].CreatedAt) })
-	writeJSON(w, http.StatusOK, map[string]any{"files": files, "shares": shares, "uploadLinks": links, "folders": append([]folder{}, s.Folders...), "baseUrl": a.cfg.BaseURL, "maxFileSize": a.cfg.MaxFileSize})
+	writeJSON(w, http.StatusOK, map[string]any{"version": s.version, "files": files, "shares": shares, "uploadLinks": links, "folders": append([]folder{}, s.Folders...), "baseUrl": a.cfg.BaseURL, "maxFileSize": a.cfg.MaxFileSize})
+}
+
+const changesWait = 25 * time.Second // shorter than the time limits of proxies
+
+// handleChanges answers as soon as the state is no longer the version the page
+// knows, or after a while without a change. That way the admin page shows new
+// files at once. Unlike a stream, this works behind any proxy.
+func (a *app) handleChanges(w http.ResponseWriter, r *http.Request) {
+	s := a.store.snapshot()
+	if r.URL.Query().Get("version") == strconv.Itoa(s.version) {
+		select {
+		case <-s.replaced:
+			s = a.store.snapshot()
+		case <-time.After(changesWait):
+		case <-a.stopping:
+		case <-r.Context().Done():
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"version": s.version})
 }
 
 func (a *app) render(w http.ResponseWriter, r *http.Request, status int, name string, data any) {

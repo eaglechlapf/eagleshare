@@ -48,6 +48,9 @@ type state struct {
 	Folders     []folder     `json:"folders,omitempty"`
 	UploadLinks []uploadLink `json:"uploadLinks,omitempty"`
 	DeviceKey   []byte       `json:"deviceKey,omitempty"` // signs the cookie of known browsers
+
+	version  int           // counts the changes since the start
+	replaced chan struct{} // closed as soon as there is a newer state
 }
 
 func (s *state) file(id string) (file, bool) {
@@ -78,7 +81,7 @@ type store struct {
 }
 
 func openStore(path string) (*store, error) {
-	s := &store{path: path, cur: &state{}}
+	s := &store{path: path, cur: &state{replaced: make(chan struct{})}}
 	b, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return s, nil
@@ -106,7 +109,7 @@ func (s *store) update(fn func(*state) error) error {
 	if err != nil {
 		return err
 	}
-	next := &state{}
+	next := &state{version: s.cur.version + 1, replaced: make(chan struct{})}
 	if err := json.Unmarshal(b, next); err != nil {
 		return err
 	}
@@ -119,6 +122,7 @@ func (s *store) update(fn func(*state) error) error {
 	if err := writeFileAtomic(s.path, b); err != nil {
 		return err
 	}
+	close(s.cur.replaced)
 	s.cur = next
 	return nil
 }

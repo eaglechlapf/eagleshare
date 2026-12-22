@@ -110,7 +110,7 @@ func (c *client) upload(name, content string) fileView {
 func TestAdminNeedsLoginAndHeader(t *testing.T) {
 	_, c := newTestApp(t)
 	for _, req := range [][2]string{
-		{"GET", "/api/state"}, {"POST", "/api/uploads"}, {"PUT", "/api/uploads/x"}, {"GET", "/api/uploads/x"}, {"DELETE", "/api/uploads/x"},
+		{"GET", "/api/state"}, {"GET", "/api/changes"}, {"POST", "/api/uploads"}, {"PUT", "/api/uploads/x"}, {"GET", "/api/uploads/x"}, {"DELETE", "/api/uploads/x"},
 		{"POST", "/api/uploads/x/complete"}, {"POST", "/api/files/move"}, {"POST", "/api/folders"}, {"PUT", "/api/folders/x"}, {"DELETE", "/api/folders/x"}, {"PUT", "/api/files/x"}, {"DELETE", "/api/files/x"}, {"POST", "/api/shares"}, {"DELETE", "/api/shares/x"}, {"POST", "/api/upload-links"}, {"DELETE", "/api/upload-links/x"}, {"PUT", "/api/shares/x"}, {"PUT", "/api/upload-links/x"}, {"POST", "/api/logout"},
 	} {
 		c.api(401, req[0], req[1], nil, nil)
@@ -684,5 +684,54 @@ func TestClientKey(t *testing.T) {
 		if got := proxied.clientKey(r); got != want {
 			t.Errorf("trusted %q: %s, want %s", header, got, want)
 		}
+	}
+}
+
+func TestChangesAreReportedAtOnce(t *testing.T) {
+	a, c := newTestApp(t)
+	c.login()
+	link := c.uploadLink(nil)
+	type answer struct{ Version int }
+	var state, now answer
+	c.api(200, "GET", "/api/state", nil, &state)
+	c.api(200, "GET", "/api/changes?version=-1", nil, &now) // an old version: no waiting
+	if now != state {
+		t.Errorf("version %d, the state says %d", now.Version, state.Version)
+	}
+	wait := func() chan answer {
+		got := make(chan answer, 1)
+		go func() {
+			var next answer
+			c.api(200, "GET", fmt.Sprintf("/api/changes?version=%d", state.Version), nil, &next)
+			got <- next
+		}()
+		return got
+	}
+	got := wait()
+	select {
+	case <-got:
+		t.Fatal("answered without a change")
+	case <-time.After(100 * time.Millisecond):
+	}
+	newClient(t, c.base).send(link, "from a visitor.txt", "x")
+	select {
+	case next := <-got:
+		if next.Version != state.Version+1 {
+			t.Errorf("version %d after %d", next.Version, state.Version)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the change was not reported")
+	}
+
+	// Waiting pages must not hold up the end of the service.
+	c.api(200, "GET", "/api/state", nil, &state)
+	stopping := make(chan struct{})
+	a.stopping = stopping
+	got = wait()
+	close(stopping)
+	select {
+	case <-got:
+	case <-time.After(5 * time.Second):
+		t.Fatal("still waiting although the service stops")
 	}
 }

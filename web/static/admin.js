@@ -44,9 +44,49 @@ function confirmDelete(title, text, action) {
 
 const linkUrl = (path) => `${data.baseUrl || location.origin}${path}`;
 
+let requested = 0;
+let shown = 0;
+
 async function refresh() {
-  data = await api('GET', '/api/state');
-  render();
+  const number = ++requested;
+  const state = await api('GET', '/api/state');
+  if (number < shown) return; // a later request was faster
+  shown = number;
+  data = state;
+  keepFocus(render);
+}
+
+// Rendering replaces the rows, but whoever uses the keyboard stays in place.
+function keepFocus(action) {
+  const controls = 'button, input, summary';
+  const active = document.activeElement;
+  const place = active?.closest('main [data-id]');
+  const index = place && [...place.querySelectorAll(controls)].indexOf(active);
+  action();
+  if (place) document.querySelector(`main [data-id="${place.dataset.id}"]`)?.querySelectorAll(controls)[index]?.focus({ preventScroll: true });
+}
+
+// Shows changes as soon as they happen, for example files from visitors.
+async function follow() {
+  for (;;) {
+    try {
+      while (document.hidden) await new Promise((resolve) => { document.addEventListener('visibilitychange', resolve, { once: true }); });
+      const { version } = await api('GET', `/api/changes?version=${data.version}`);
+      if (data.version >= version) continue; // already shown, it was a change from this page
+      await pointerAway();
+      if (data.version >= version) continue;
+      await refresh();
+      await sleep(1000); // many files at once need no more than this
+    } catch {
+      await sleep(5000);
+    }
+  }
+}
+
+// A new row moves the others. That must not put a different button under the
+// pointer just before the click, so wait until it has left the buttons.
+async function pointerAway() {
+  for (let i = 0; i < 25 && document.querySelector('main .rows button:hover, main .rows input:hover, main .folder button:hover'); i++) await sleep(200);
 }
 
 function render() {
@@ -92,6 +132,7 @@ function renderFiles() {
 
 function folderGroup(folder, files, searching) {
   const group = el('details', { className: 'folder', open: searching || openFolders.has(folder.id) });
+  group.dataset.id = folder.id;
   // While searching every match is unfolded, which is not the admin's choice.
   if (!searching) group.addEventListener('toggle', () => { if (group.open) openFolders.add(folder.id); else openFolders.delete(folder.id); });
   const actions = el('div', { className: 'buttons' },
@@ -112,6 +153,12 @@ const unselect = (ids) => ids.forEach((id) => selected.delete(id));
 function renderSelection() {
   $('selection').hidden = selected.size === 0;
   $('selection-text').textContent = count(selected.size, '{n} file selected', '{n} files selected');
+}
+
+function row(id, off, ...content) {
+  const li = el('li', { className: off ? 'off' : '' }, ...content);
+  li.dataset.id = id;
+  return li;
 }
 
 function fileRow(file) {
@@ -137,7 +184,7 @@ function fileRow(file) {
     if (links) text.push(count(links, 'It is part of {n} link and will no longer be available there.', 'It is part of {n} links and will no longer be available there.'));
     if (await confirmDelete(t('Delete file?'), text.join(' '), t('Delete file'))) await run(() => api('DELETE', `/api/files/${file.id}`));
   }, t('Delete {name}', { name: file.name }));
-  return el('li', { className: file.missing ? 'off' : '' }, box, label, el('div', { className: 'buttons' }, ...(file.missing ? [] : [publish]), remove));
+  return row(file.id, file.missing, box, label, el('div', { className: 'buttons' }, ...(file.missing ? [] : [publish]), remove));
 }
 
 function shareRow(share) {
@@ -177,7 +224,7 @@ function linkRow(name, meta, path, expired, warning, apiPath, edit) {
   buttons.append(button(t('Edit'), edit, t('Edit the link to {name}', { name })), button(t('Delete'), async () => {
     if (await confirmDelete(t('Delete link?'), warning, t('Delete link'))) await run(() => api('DELETE', apiPath));
   }, t('Delete the link to {name}', { name })));
-  return el('li', { className: expired ? 'off' : '' },
+  return row(path, expired,
     el('div', { className: 'main' }, el('span', { className: 'name', textContent: name }), el('span', { className: 'meta', textContent: meta })), buttons);
 }
 
@@ -375,7 +422,7 @@ receiveForm.addEventListener('submit', async (e) => {
   if (link) showResult(link, `/u/${link.id}`);
 });
 
-// Files may have arrived while the page was in the background.
+// Files may have been removed from the folder on the host, which nothing reports.
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden) refresh().catch(() => {});
 });
@@ -449,4 +496,4 @@ $('logout').addEventListener('click', async () => {
   }
 });
 
-refresh().catch(showProblem);
+refresh().catch(showProblem).then(follow);
