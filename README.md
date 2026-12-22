@@ -134,6 +134,7 @@ location / {
 - A public address can hold at most 100 connections at a time. Behind a proxy, the proxy has to limit connections per visitor.
 - Uploads through upload links always leave at least 1 GB of the disk free. Without a size and number limit, anyone with the link can otherwise fill the disk, so set limits for links that many people know.
 - Shortcuts and similar files that Windows evaluates as soon as you open their folder (such as `.lnk`, `.url`, `desktop.ini`) are stored with the ending `.blocked` if they come through an upload link.
+- A download that started before the link expired may still finish. If you delete the link or change its password, a running ZIP download stops at the next file.
 - Link passwords are only stored as a hash (PBKDF2). Links contain 128 bits of randomness and cannot be guessed.
 - The admin password is stored in plain text in `.env`, so protect that file. Alternatively, EagleShare reads it from the file named in `ADMIN_PASSWORD_FILE`.
 
