@@ -154,4 +154,4 @@ The program only uses Go's standard library. The interface is in `web/` and need
 
 The English texts are written directly in the code, the translations are in `web/i18n/`. To add a language, create a file there and add its code to `languages` and `languageNames` in `i18n.go`. `go test` reports missing texts.
 
-Every pull request and every push to `main` is checked for known vulnerabilities with [govulncheck](https://pkg.go.dev/golang.org/x/vuln/cmd/govulncheck), using the Go version from the Dockerfile.
+Every pull request and every push to `main` runs the tests and is checked for known vulnerabilities with [govulncheck](https://pkg.go.dev/golang.org/x/vuln/cmd/govulncheck), using the Go version from the Dockerfile.

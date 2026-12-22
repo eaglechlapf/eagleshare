@@ -154,4 +154,4 @@ Das Programm nutzt nur die Standardbibliothek von Go. Die Oberfläche liegt in `
 
 Die englischen Texte stehen direkt im Code, die Übersetzungen in `web/i18n/`. Für eine weitere Sprache legst du dort eine Datei an und trägst das Kürzel in `i18n.go` bei `languages` und `languageNames` ein. `go test` meldet fehlende Texte.
 
-Jeder Pull Request und jede Änderung auf `main` wird mit [govulncheck](https://pkg.go.dev/golang.org/x/vuln/cmd/govulncheck) auf bekannte Sicherheitslücken geprüft, und zwar mit der Go-Version aus dem Dockerfile.
+Bei jedem Pull Request und jeder Änderung auf `main` laufen die Tests. Außerdem wird der Code mit [govulncheck](https://pkg.go.dev/golang.org/x/vuln/cmd/govulncheck) auf bekannte Sicherheitslücken geprüft, und zwar mit der Go-Version aus dem Dockerfile.

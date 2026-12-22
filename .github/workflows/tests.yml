@@ -1,0 +1,29 @@
+name: Tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The tests run in the build stage of the Dockerfile, so with the Go
+      # version the program is really built with. The image does not contain
+      # them, that is why the source is mounted.
+      - name: Build the program
+        run: docker build --pull --target build --tag eagleshare-build .
+
+      - name: Run the tests
+        run: |
+          docker run --rm --volume "$PWD:/src" eagleshare-build go vet ./...
+          docker run --rm --volume "$PWD:/src" eagleshare-build go test ./...
