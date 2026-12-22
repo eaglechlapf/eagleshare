@@ -6,6 +6,7 @@ A self-hosted service for sharing files. You upload files in the browser and sen
 
 - Links to one or more files, downloaded one by one or as a ZIP
 - Password and expiry date for each link, both optional
+- Title, password, expiry date and limits can be changed later, the address of the link stays the same
 - Upload links through which others can send you files, optionally with a password, an expiry date, a maximum file size and a maximum number of files
 - Start page with the files you explicitly publish, sorted into folders and searchable
 - Large files: an upload continues by itself after the connection drops

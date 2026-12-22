@@ -25,7 +25,7 @@ func (a *app) handleShareCreate(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "Please select at least one file.")
 		return
 	}
-	hash, ok := in.prepare(w, r)
+	hash, ok := in.prepare(w, r, nil)
 	if !ok {
 		return
 	}
@@ -55,6 +55,35 @@ func (a *app) handleShareCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusCreated, viewShare(sh))
+}
+
+// handleShareUpdate changes the options, not the files.
+func (a *app) handleShareUpdate(w http.ResponseWriter, r *http.Request) {
+	var in linkChanges
+	if !readJSON(w, r, smallBody, &in) {
+		return
+	}
+	id := r.PathValue("id")
+	old, ok := a.store.snapshot().share(id)
+	if !ok {
+		writeError(w, http.StatusNotFound, "This link no longer exists.")
+		return
+	}
+	hash, ok := in.prepare(w, r, old.ExpiresAt)
+	if !ok {
+		return
+	}
+	err := a.store.update(func(s *state) error {
+		for i := range s.Shares {
+			if sh := &s.Shares[i]; sh.ID == id {
+				sh.Title, sh.ExpiresAt = in.Title, in.ExpiresAt
+				sh.PasswordHash = in.newHash(hash, sh.PasswordHash)
+				return nil
+			}
+		}
+		return errNotFound
+	})
+	answerLinkUpdate(w, err)
 }
 
 func (a *app) handleShareDelete(w http.ResponseWriter, r *http.Request) {

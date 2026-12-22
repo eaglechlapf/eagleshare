@@ -138,7 +138,10 @@ function shareRow(share) {
     share.hasPassword && t('with password'),
     count(share.downloads, '{n} download', '{n} downloads'),
   ].filter(Boolean).join(' · ');
-  return linkRow(name, meta, `/s/${share.id}`, share.expired, t('The link to “{name}” will stop working. The files are kept.', { name }), `/api/shares/${share.id}`);
+  return linkRow(name, meta, `/s/${share.id}`, share.expired, t('The link to “{name}” will stop working. The files are kept.', { name }), `/api/shares/${share.id}`, () => {
+    showFileNames(files);
+    openLinkForm(shareForm, share);
+  });
 }
 
 function uploadLinkRow(link) {
@@ -149,18 +152,18 @@ function uploadLinkRow(link) {
     expiryText(link),
     link.hasPassword && t('with password'),
   ].filter(Boolean).join(' · ');
-  return linkRow(name, meta, `/u/${link.id}`, link.expired, t('Nobody can send files through “{name}” any more. The files that have arrived are kept.', { name }), `/api/upload-links/${link.id}`);
+  return linkRow(name, meta, `/u/${link.id}`, link.expired, t('Nobody can send files through “{name}” any more. The files that have arrived are kept.', { name }), `/api/upload-links/${link.id}`, () => openLinkForm(receiveForm, link));
 }
 
 const expiryText = (link) => (link.expired ? t('expired') : link.expiresAt ? t('until {date}', { date: formatDate(link.expiresAt) }) : t('never expires'));
 
-function linkRow(name, meta, path, expired, warning, apiPath) {
+function linkRow(name, meta, path, expired, warning, apiPath, edit) {
   const buttons = el('div', { className: 'buttons' });
   if (!expired) {
     const copyButton = button(t('Copy'), () => copyWithFeedback(copyButton, linkUrl(path)), t('Copy the link to {name}', { name }));
     buttons.append(copyButton, button(t('Open'), () => window.open(path, '_blank', 'noopener'), t('Open the link to {name}', { name })));
   }
-  buttons.append(button(t('Delete'), async () => {
+  buttons.append(button(t('Edit'), edit, t('Edit the link to {name}', { name })), button(t('Delete'), async () => {
     if (await confirmDelete(t('Delete link?'), warning, t('Delete link'))) await run(() => api('DELETE', apiPath));
   }, t('Delete the link to {name}', { name })));
   return el('li', { className: expired ? 'off' : '' },
@@ -188,7 +191,7 @@ receiver = {
   },
 };
 
-// --- Creating links --------------------------------------------------------
+// --- Creating and changing links --------------------------------------------------------
 
 for (const b of document.querySelectorAll('[data-close]')) b.addEventListener('click', () => b.closest('dialog').close());
 
@@ -209,9 +212,36 @@ async function submitDialog(dialogForm, action) {
   submit.disabled = false;
 }
 
+let editing = null; // the link that the open dialog changes, null for a new one
+
+// The value for a date field, which has no time zone and no seconds.
+function localTime(iso) {
+  const date = new Date(iso);
+  return new Date(date - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+}
+
 // Opens a dialog with the fields that both kinds of links have.
-function openLinkForm(form) {
+function openLinkForm(form, link = null) {
+  editing = link;
   form.reset();
+  if (link) {
+    form.title.value = link.title;
+    if (link.expiresAt) {
+      form.expiry.value = 'custom';
+      form.date.value = localTime(link.expiresAt);
+    }
+    if (form === receiveForm) {
+      const unit = link.maxFileSize >= 1e9 ? 1e9 : 1e6;
+      form.unit.value = unit;
+      form.size.value = link.maxFileSize ? link.maxFileSize / unit : '';
+      form.number.value = link.maxFiles || '';
+    }
+  }
+  form.querySelector('h2').textContent = link ? t('Edit link') : form === shareForm ? t('Create link') : t('New upload link');
+  form.querySelector('.primary').textContent = link ? t('Save') : t('Create link');
+  form.querySelector('.password-hint').textContent = link?.hasPassword ? t('leave empty to keep the current one') : t('optional');
+  form.querySelector('.remove-password').hidden = !link?.hasPassword;
+  form.password.disabled = false;
   updateExpiry(form);
   form.querySelector('.error').hidden = true;
   form.closest('dialog').showModal();
@@ -225,9 +255,12 @@ function updateExpiry(form) {
 
 function linkOptions(form) {
   let expiresAt = null;
-  if (form.expiry.value === 'custom') expiresAt = new Date(form.date.value).toISOString();
-  else if (form.expiry.value) expiresAt = new Date(Date.now() + form.expiry.value * 86400000).toISOString();
-  return { title: form.title.value, password: form.password.value, expiresAt };
+  if (form.expiry.value === 'custom') {
+    const unchanged = editing?.expiresAt && localTime(editing.expiresAt) === form.date.value;
+    expiresAt = unchanged ? editing.expiresAt : new Date(form.date.value).toISOString();
+  } else if (form.expiry.value) expiresAt = new Date(Date.now() + form.expiry.value * 86400000).toISOString();
+  const removePassword = form.removePassword.checked;
+  return { title: form.title.value, password: removePassword ? '' : form.password.value, removePassword, expiresAt };
 }
 
 function showResult(link, path) {
@@ -246,18 +279,29 @@ $('result-url').addEventListener('focus', () => $('result-url').select());
 
 const shareForm = $('share-form');
 const receiveForm = $('receive-form');
-for (const form of [shareForm, receiveForm]) form.expiry.addEventListener('change', () => updateExpiry(form));
+for (const form of [shareForm, receiveForm]) {
+  form.expiry.addEventListener('change', () => updateExpiry(form));
+  form.removePassword.addEventListener('change', () => { form.password.disabled = form.removePassword.checked; });
+}
+
+function showFileNames(files) {
+  const names = files.map((f) => f.name);
+  $('share-files').textContent = names.length > 3 ? t('{names} and {n} more', { names: names.slice(0, 2).join(', '), n: names.length - 2 }) : names.join(', ');
+}
 
 $('selection-clear').addEventListener('click', () => { selected.clear(); render(); });
 $('selection-share').addEventListener('click', () => {
-  const names = data.files.filter((f) => selected.has(f.id)).map((f) => f.name);
-  $('share-files').textContent = names.length > 3 ? t('{names} and {n} more', { names: names.slice(0, 2).join(', '), n: names.length - 2 }) : names.join(', ');
+  showFileNames(data.files.filter((f) => selected.has(f.id)));
   openLinkForm(shareForm);
 });
 shareForm.addEventListener('submit', async (e) => {
   e.preventDefault();
   let share;
   await submitDialog(shareForm, async () => {
+    if (editing) {
+      await api('PUT', `/api/shares/${editing.id}`, linkOptions(shareForm));
+      return;
+    }
     share = await api('POST', '/api/shares', { ...linkOptions(shareForm), fileIds: [...selected] });
     selected.clear();
   });
@@ -269,11 +313,13 @@ receiveForm.addEventListener('submit', async (e) => {
   e.preventDefault();
   let link;
   await submitDialog(receiveForm, async () => {
-    link = await api('POST', '/api/upload-links', {
+    const options = {
       ...linkOptions(receiveForm),
       maxFileSize: Math.round(receiveForm.size.value * receiveForm.unit.value),
       maxFiles: Number(receiveForm.number.value),
-    });
+    };
+    if (editing) await api('PUT', `/api/upload-links/${editing.id}`, options);
+    else link = await api('POST', '/api/upload-links', options);
   });
   if (link) showResult(link, `/u/${link.id}`);
 });

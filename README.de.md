@@ -6,6 +6,7 @@ Selbst gehosteter Dienst zum Teilen von Dateien. Du lädst Dateien im Browser ho
 
 - Links mit einer oder mehreren Dateien, einzeln oder als ZIP
 - Passwort und Ablaufdatum pro Link, beides optional
+- Titel, Passwort, Ablaufdatum und Grenzen lassen sich später ändern, die Adresse des Links bleibt gleich
 - Upload-Links, über die dir andere Dateien senden können, wahlweise mit Passwort, Ablaufdatum, Höchstgröße und Höchstzahl der Dateien
 - Startseite mit Dateien, die du ausdrücklich veröffentlichst, sortiert in Ordner und mit Suche
 - Große Dateien: Der Upload läuft nach einem Verbindungsabbruch von selbst weiter

@@ -22,9 +22,29 @@ type linkOptions struct {
 	ExpiresAt *time.Time `json:"expiresAt"`
 }
 
+// linkChanges are the options for a link that exists. An empty password keeps
+// the current one.
+type linkChanges struct {
+	linkOptions
+	RemovePassword bool `json:"removePassword"`
+}
+
+// newHash returns the hash to store: that of the new password if there is one.
+func (c linkChanges) newHash(entered, current string) string {
+	if entered != "" {
+		return entered
+	}
+	if c.RemovePassword {
+		return ""
+	}
+	return current
+}
+
 // prepare checks the options and returns the hash of the password, which is
 // empty without one. It reports false after it has answered with an error.
-func (o *linkOptions) prepare(w http.ResponseWriter, r *http.Request) (hash string, ok bool) {
+// An expired link may keep its expiry date, which is current then.
+func (o *linkOptions) prepare(w http.ResponseWriter, r *http.Request, current *time.Time) (hash string, ok bool) {
+	unchanged := o.ExpiresAt != nil && current != nil && o.ExpiresAt.Equal(*current)
 	o.Title = strings.TrimSpace(o.Title)
 	switch {
 	case utf8.RuneCountInString(o.Title) > maxTitle:
@@ -33,7 +53,7 @@ func (o *linkOptions) prepare(w http.ResponseWriter, r *http.Request) (hash stri
 	case len(o.Password) > maxLinkPassword:
 		writeError(w, http.StatusBadRequest, "The password is too long.")
 		return "", false
-	case o.ExpiresAt != nil && !o.ExpiresAt.After(time.Now()):
+	case o.ExpiresAt != nil && !unchanged && !o.ExpiresAt.After(time.Now()):
 		writeError(w, http.StatusBadRequest, "The expiry date must be in the future.")
 		return "", false
 	case o.Password == "":
@@ -99,4 +119,15 @@ func (a *app) unlock(w http.ResponseWriter, r *http.Request, g gate) {
 		a.setCookie(w, r, "eagleshare_unlock", token, g.Path, http.SameSiteLaxMode, unlockLifetime)
 	}
 	http.Redirect(w, r, g.Path, http.StatusSeeOther)
+}
+
+func answerLinkUpdate(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, errNotFound):
+		writeError(w, http.StatusNotFound, "This link no longer exists.")
+	case err != nil:
+		writeDiskError(w, err)
+	default:
+		w.WriteHeader(http.StatusNoContent)
+	}
 }

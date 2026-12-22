@@ -118,9 +118,10 @@
 {{define "link-fields"}}<label>{{t "Title"}} <small>{{.}}</small>
       <input name="title" maxlength="120" autocomplete="off">
     </label>
-    <label>{{t "Password"}} <small>{{t "optional"}}</small>
+    <label>{{t "Password"}} <small class="password-hint">{{t "optional"}}</small>
       <input name="password" type="text" maxlength="64" autocomplete="off" spellcheck="false" autocapitalize="off">
     </label>
+    <label class="check remove-password" hidden><input type="checkbox" name="removePassword"><span>{{t "Remove password"}}</span></label>
     <label>{{t "Expiry date"}} <small>{{t "optional"}}</small>
       <select name="expiry">
         <option value="">{{t "Never expires"}}</option>

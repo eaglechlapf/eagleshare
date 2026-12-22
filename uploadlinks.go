@@ -80,20 +80,28 @@ func viewUploadLink(l uploadLink) uploadLinkView {
 	return uploadLinkView{l.ID, l.Title, l.PasswordHash != "", l.ExpiresAt, l.expired(time.Now()), l.MaxFileSize, l.MaxFiles, l.Received, l.CreatedAt}
 }
 
+type uploadLimits struct {
+	MaxFileSize int64 `json:"maxFileSize"`
+	MaxFiles    int   `json:"maxFiles"`
+}
+
+func (l uploadLimits) check(w http.ResponseWriter) bool {
+	if l.MaxFileSize < 0 || l.MaxFiles < 0 || l.MaxFiles > maxFilesPerLink {
+		writeError(w, http.StatusBadRequest, "The limits are invalid.")
+		return false
+	}
+	return true
+}
+
 func (a *app) handleUploadLinkCreate(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		linkOptions
-		MaxFileSize int64 `json:"maxFileSize"`
-		MaxFiles    int   `json:"maxFiles"`
+		uploadLimits
 	}
-	if !readJSON(w, r, smallBody, &in) {
+	if !readJSON(w, r, smallBody, &in) || !in.check(w) {
 		return
 	}
-	if in.MaxFileSize < 0 || in.MaxFiles < 0 || in.MaxFiles > maxFilesPerLink {
-		writeError(w, http.StatusBadRequest, "The limits are invalid.")
-		return
-	}
-	hash, ok := in.prepare(w, r)
+	hash, ok := in.prepare(w, r, nil)
 	if !ok {
 		return
 	}
@@ -110,6 +118,45 @@ func (a *app) handleUploadLinkCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusCreated, viewUploadLink(l))
+}
+
+func (a *app) handleUploadLinkUpdate(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		linkChanges
+		uploadLimits
+	}
+	if !readJSON(w, r, smallBody, &in) || !in.check(w) {
+		return
+	}
+	id := r.PathValue("id")
+	old, ok := a.store.snapshot().uploadLink(id)
+	if !ok {
+		writeError(w, http.StatusNotFound, "This link no longer exists.")
+		return
+	}
+	hash, ok := in.prepare(w, r, old.ExpiresAt)
+	if !ok {
+		return
+	}
+	err := a.store.update(func(s *state) error {
+		for i := range s.UploadLinks {
+			l := &s.UploadLinks[i]
+			if l.ID != id {
+				continue
+			}
+			l.Title, l.ExpiresAt = in.Title, in.ExpiresAt
+			l.MaxFileSize, l.MaxFiles = in.MaxFileSize, in.MaxFiles
+			l.PasswordHash = in.newHash(hash, l.PasswordHash)
+			for j := range s.Files {
+				if s.Files[j].LinkID == id {
+					s.Files[j].LinkTitle = l.Title
+				}
+			}
+			return nil
+		}
+		return errNotFound
+	})
+	answerLinkUpdate(w, err)
 }
 
 // handleUploadLinkDelete keeps the files that have arrived.

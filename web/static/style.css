@@ -182,11 +182,15 @@ dialog::backdrop { background: rgb(10 13 15 / .5); }
 dialog h2 { font-size: 1.375rem; letter-spacing: -.01em; }
 dialog h2 + .lead { margin-top: -.75rem; }
 
+@media (max-width: 44rem) {
+  .admin .rows > li { flex-wrap: wrap; row-gap: 0; }
+  .admin .rows .main { flex-basis: 60%; }
+  .admin .rows > li > .buttons { flex-wrap: wrap; width: 100%; margin-left: -.75rem; justify-content: flex-start; }
+}
 @media (max-width: 34rem) {
   .share .large { width: 100%; }
-  .rows > li { flex-wrap: wrap; row-gap: 0; }
-  .rows .main { flex-basis: 60%; }
-  .rows > li > .buttons { width: 100%; margin-left: -.75rem; justify-content: flex-start; }
+  .admin .rows > li > .buttons { margin-left: -.5rem; }
+  .admin .rows > li > .buttons .quiet { padding: 0 .5rem; }
   .selection #selection-clear { display: none; }
   .selection { flex-wrap: wrap; padding-left: 1rem; gap: .25rem; }
   .selection span { flex: 1; }
