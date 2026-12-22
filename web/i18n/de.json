@@ -87,6 +87,7 @@
   "Protected files": "Geschützte Dateien",
   "Public files": "Öffentliche Dateien",
   "Publish": "Veröffentlichen",
+  "Publish file?": "Datei veröffentlichen?",
   "Remove from the start page": "Nicht mehr auf der Startseite zeigen",
   "Remove password": "Passwort entfernen",
   "Remove {name} from the start page": "{name} nicht mehr auf der Startseite zeigen",
@@ -192,5 +193,6 @@
   "{n} more files possible": "noch {n} Dateien möglich",
   "{n} of {max} files received": "{n} von {max} Dateien erhalten",
   "{sent} of {total}": "{sent} von {total}",
+  "“{name}” was sent by a visitor. Everyone will see it on the start page.": "„{name}“ stammt von einem Besucher. Alle sehen die Datei dann auf der Startseite.",
   "“{name}” will be permanently deleted from the server.": "„{name}“ wird endgültig vom Server gelöscht."
 }

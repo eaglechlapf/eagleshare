@@ -28,7 +28,7 @@ async function copyWithFeedback(btn, url) {
   setTimeout(() => { btn.textContent = label; }, 2000);
 }
 
-function confirmDelete(title, text, action) {
+function confirmAction(title, text, action) {
   $('confirm-title').textContent = title;
   $('confirm-text').textContent = text;
   $('confirm-yes').textContent = action;
@@ -70,14 +70,25 @@ async function load(ready) {
   if (before && order() !== before) ignoreClicks();
 }
 
-// Those who aimed at a row before it moved get a moment to look again.
+// Those who aimed at a row before it moved get a moment to look again. A mouse
+// that has not moved since then still aims at the old row, however late it is.
+let mouse = null; // where it is
+let restingAt = null; // where it was when the rows moved, until it leaves
 let ignoreUntil = 0;
+
 function ignoreClicks() {
   ignoreUntil = performance.now() + 500;
+  restingAt = mouse;
 }
+addEventListener('pointermove', (e) => {
+  if (e.pointerType !== 'mouse') return;
+  mouse = { x: e.clientX, y: e.clientY };
+  if (restingAt && Math.hypot(mouse.x - restingAt.x, mouse.y - restingAt.y) > 5) restingAt = null;
+}, true);
 addEventListener('click', (e) => {
   // The keyboard (detail 0) is safe, because the focus moves with its row.
-  if (e.detail === 0 || performance.now() > ignoreUntil || !e.target.closest('main [data-id]')) return;
+  if (e.detail === 0 || !e.target.closest('main [data-id], #uploads li')) return;
+  if (performance.now() > ignoreUntil && !(restingAt && e.pointerType !== 'touch')) return;
   e.preventDefault();
   e.stopPropagation();
 }, true);
@@ -107,10 +118,9 @@ async function follow() {
   }
 }
 
-// Waits until the pointer has left the buttons. On touch screens the last one
-// tapped counts as hovered for good, so there only ignoreClicks helps.
+// Gives a pointer that is on a button a few seconds to click or to leave.
 async function pointerAway() {
-  while (matchMedia('(hover: hover)').matches && document.querySelector('main .rows .button:hover, main .rows button:hover, main .rows input:hover, main .folder button:hover')) await sleep(200);
+  for (let i = 0; i < 25 && document.querySelector('main .rows .button:hover, main .rows button:hover, main .folder button:hover'); i++) await sleep(200);
 }
 
 function render() {
@@ -162,7 +172,7 @@ function folderGroup(folder, files, searching) {
   const actions = el('div', { className: 'buttons' },
     button(t('Rename folder'), () => askFolderName(t('Rename folder'), folder.name, (name) => api('PUT', `/api/folders/${folder.id}`, { name })), t('Rename folder {name}', { name: folder.name })),
     button(t('Delete folder'), async () => {
-      if (await confirmDelete(t('Delete folder?'), t('The folder “{name}” will be removed. Its files are kept and will no longer be in a folder.', { name: folder.name }), t('Delete folder'))) {
+      if (await confirmAction(t('Delete folder?'), t('The folder “{name}” will be removed. Its files are kept and will no longer be in a folder.', { name: folder.name }), t('Delete folder'))) {
         await run(() => api('DELETE', `/api/folders/${folder.id}`));
       }
     }, t('Delete folder {name}', { name: folder.name })));
@@ -198,7 +208,11 @@ function fileRow(file) {
     file.linkId && (file.linkTitle ? t('received via “{title}”', { title: file.linkTitle }) : t('received via upload link')),
     file.diskName !== file.name && t('stored as {name}', { name: file.diskName }),
   ].filter(Boolean).join(' · ');
-  const publish = button(file.public ? t('Unpublish') : t('Publish'), () => run(() => api('PUT', `/api/files/${file.id}`, { public: !file.public })),
+  const publish = button(file.public ? t('Unpublish') : t('Publish'), async () => {
+    // Strangers must not get on the start page through a slip of the mouse.
+    if (!file.public && file.linkId && !await confirmAction(t('Publish file?'), t('“{name}” was sent by a visitor. Everyone will see it on the start page.', { name: file.name }), t('Publish'))) return;
+    await run(() => api('PUT', `/api/files/${file.id}`, { public: !file.public }));
+  },
     file.public ? t('Remove {name} from the start page', { name: file.name }) : t('Show {name} on the start page', { name: file.name }));
   publish.title = file.public ? t('Remove from the start page') : t('Show to everyone on the start page');
   const label = el('label', { className: 'main', htmlFor: box.id },
@@ -208,7 +222,7 @@ function fileRow(file) {
     const links = data.shares.filter((s) => s.fileIds.includes(file.id)).length;
     const text = [t('“{name}” will be permanently deleted from the server.', { name: file.name })];
     if (links) text.push(count(links, 'It is part of {n} link and will no longer be available there.', 'It is part of {n} links and will no longer be available there.'));
-    if (await confirmDelete(t('Delete file?'), text.join(' '), t('Delete file'))) await run(() => api('DELETE', `/api/files/${file.id}`));
+    if (await confirmAction(t('Delete file?'), text.join(' '), t('Delete file'))) await run(() => api('DELETE', `/api/files/${file.id}`));
   }, t('Delete {name}', { name: file.name }));
   const download = el('a', { className: 'button quiet', href: downloadUrl(file.id), download: '', textContent: t('Download') });
   download.setAttribute('aria-label', t('Download {name}', { name: file.name }));
@@ -250,7 +264,7 @@ function linkRow(name, meta, path, expired, warning, apiPath, edit) {
     buttons.append(copyButton, button(t('Open'), () => window.open(path, '_blank', 'noopener'), t('Open the link to {name}', { name })));
   }
   buttons.append(button(t('Edit'), edit, t('Edit the link to {name}', { name })), button(t('Delete'), async () => {
-    if (await confirmDelete(t('Delete link?'), warning, t('Delete link'))) await run(() => api('DELETE', apiPath));
+    if (await confirmAction(t('Delete link?'), warning, t('Delete link'))) await run(() => api('DELETE', apiPath));
   }, t('Delete the link to {name}', { name })));
   return row(path, expired,
     el('div', { className: 'main' }, el('span', { className: 'name', textContent: name }), el('span', { className: 'meta', textContent: meta })), buttons);
