@@ -163,8 +163,8 @@ func TestUploadLinkPassword(t *testing.T) {
 	link := c.uploadLink(map[string]any{"title": "Internal", "password": "adler"})
 	other := c.uploadLink(map[string]any{"password": "adler"})
 	v := newClient(t, c.base)
-	if _, page, _ := v.do("GET", link, nil); strings.Contains(string(page), "Internal") {
-		t.Error("the title shows before the password")
+	if _, page, _ := v.do("GET", link, nil); !strings.Contains(string(page), "<h1>Internal</h1>") || strings.Contains(string(page), `id="drop"`) {
+		t.Error("the password page must show the title and nothing else")
 	}
 	v.startSending(401, link, "a", 1)
 	form := func(password string) int {

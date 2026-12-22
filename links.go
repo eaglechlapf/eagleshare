@@ -53,16 +53,18 @@ type gate struct {
 	Hash   string // empty: no password
 	Path   string // address of the page behind it
 	Upload bool
+	Title  string // shown before the password, so only set if that is wanted
 }
 
 type gatePage struct {
 	Path   string
 	Upload bool
+	Title  string
 	Error  string
 }
 
 func (a *app) renderGate(w http.ResponseWriter, r *http.Request, status int, g gate, message string) {
-	a.render(w, r, status, "password.html", gatePage{Path: g.Path, Upload: g.Upload, Error: message})
+	a.render(w, r, status, "password.html", gatePage{Path: g.Path, Upload: g.Upload, Title: g.Title, Error: message})
 }
 
 // unlock handles the password form and leads back to the page.

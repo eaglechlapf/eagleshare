@@ -160,7 +160,7 @@ func (a *app) findUploadLink(w http.ResponseWriter, r *http.Request) (uploadLink
 }
 
 func (l uploadLink) gate() gate {
-	return gate{ID: l.ID, Hash: l.PasswordHash, Path: "/u/" + l.ID, Upload: true}
+	return gate{ID: l.ID, Hash: l.PasswordHash, Path: "/u/" + l.ID, Upload: true, Title: l.Title}
 }
 
 func (a *app) handleUploadPage(w http.ResponseWriter, r *http.Request) {

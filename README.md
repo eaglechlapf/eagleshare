@@ -64,6 +64,7 @@ To update, open the stack and choose **Pull and redeploy**. Your files and links
 
 Under **Upload links** on the admin page you create a link through which others can send you files without an account. All settings are optional:
 
+- **Title**. Visitors see it even before they enter the password.
 - **Password** and **expiry date**, as with download links. An upload that started in time may still finish after the link has expired.
 - **Size per file**. `MAX_FILE_SIZE` applies in addition.
 - **Number of files** that may arrive through this link in total. Deleting a file does not make room for another one. Without a number, a link accepts 1000 files.

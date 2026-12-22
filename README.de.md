@@ -64,6 +64,7 @@ Für ein Update öffnest du den Stack und wählst **Pull and redeploy**. Deine D
 
 Unter **Upload-Links** in der Verwaltung erstellst du einen Link, über den dir andere ohne Konto Dateien senden können. Alle Angaben sind optional:
 
+- **Titel**. Besucher sehen ihn schon vor der Passwort-Eingabe.
 - **Passwort** und **Ablaufdatum** wie bei Download-Links. Ein rechtzeitig begonnener Upload darf nach dem Ablauf noch fertig werden.
 - **Größe pro Datei**. `MAX_FILE_SIZE` gilt zusätzlich.
 - **Anzahl Dateien**, die insgesamt über diesen Link ankommen dürfen. Löschst du eine Datei, wird dadurch kein Platz für eine neue frei. Ohne Angabe nimmt ein Link 1000 Dateien an.
