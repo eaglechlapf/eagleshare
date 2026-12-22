@@ -2,6 +2,7 @@ package main
 
 import (
 	"archive/zip"
+	"bufio"
 	"bytes"
 	"encoding/json"
 	"fmt"
@@ -329,6 +330,54 @@ func TestStuckRequestsAreClosed(t *testing.T) {
 			t.Errorf("%s: still open: %v", request, err)
 		}
 		conn.Close()
+	}
+}
+
+func TestHeaderLinesAreLimited(t *testing.T) {
+	inner, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{ConnState: expectNextRequest, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n, _ := io.Copy(io.Discard, r.Body)
+		fmt.Fprint(w, n)
+	})}
+	go srv.Serve(limitListener(inner, 10, 10))
+	defer srv.Close()
+	send := func(requests ...string) (answers int) {
+		t.Helper()
+		conn, err := net.Dial("tcp", inner.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		conn.SetDeadline(time.Now().Add(5 * time.Second))
+		answer := bufio.NewReader(conn)
+		for _, request := range requests {
+			io.WriteString(conn, request)
+			res, err := http.ReadResponse(answer, nil)
+			if err != nil || res.StatusCode != 200 {
+				return answers
+			}
+			io.Copy(io.Discard, res.Body)
+			answers++
+		}
+		return answers
+	}
+	lines := func(n int) string { return strings.Repeat("a:\r\n", n) }
+	body := strings.Repeat("\n", 5000)
+	post := "POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 5000\r\n"
+	normal := post + lines(90) + "\r\n" + body
+	if n := send(normal, normal, "\r\n"+normal); n != 3 {
+		t.Errorf("%d of 3 normal requests answered", n)
+	}
+	for _, bad := range []string{post + lines(100) + "\r\n" + body, "\r\n" + post + lines(100) + "\r\n" + body, "\n\n" + post + lines(100) + "\r\n" + body} {
+		if n := send(normal, bad); n != 1 {
+			t.Errorf("%d answers, want only the first", n)
+		}
+	}
+	if n := send("GET / HTTP/1.1\n" + strings.Repeat("a:\n", 100)); n != 0 {
+		t.Error("too many lines without an end were accepted")
 	}
 }
 

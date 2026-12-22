@@ -215,8 +215,16 @@ func TestVisitorsLeaveRoom(t *testing.T) {
 	c.startSending(507, link, "a", 60) // the first one still needs its 60
 	c.startSending(507, link, "a", 1<<63-1)
 	c.api(201, "POST", "/api/uploads", map[string]any{"name": "admin", "size": 1000}, nil)
-	a.freeSpace = func() (int64, bool) { return 0, false }
 
+	// Without knowing the free space, only the limits of a link protect the disk.
+	a.freeSpace = func() (int64, bool) { return 0, false }
+	c.startSending(507, link, "a", 1)
+	c.startSending(507, c.uploadLink(map[string]any{"maxFiles": 2}), "a", 1)
+	c.startSending(507, c.uploadLink(map[string]any{"maxFileSize": 1000}), "a", 1)
+	limited := c.uploadLink(map[string]any{"maxFiles": 2, "maxFileSize": 1000})
+	c.api(204, "DELETE", c.startSending(201, limited, "a", 1), nil, nil)
+
+	a.freeSpace = func() (int64, bool) { return 1 << 40, true }
 	for range maxUploadsPerLink - 1 {
 		c.startSending(201, link, "a", 1)
 	}

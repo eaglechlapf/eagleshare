@@ -134,7 +134,7 @@ location / {
 - After 10 wrong passwords, sign-in is blocked for 5 minutes. A browser that has signed in before is not locked out by other people's failed attempts.
 - With Docker Desktop (Windows, macOS), and behind a proxy without `TRUST_PROXY`, EagleShare usually sees all visitors under the same address. The lockout then applies to everyone together: failed attempts by strangers can lock out a new browser, or the recipients of a password-protected link, for 5 minutes.
 - A public address can hold at most 100 connections at a time. Behind a proxy, the proxy has to limit connections per visitor.
-- Uploads through upload links always leave at least 1 GB of the disk free. Without a size and number limit, anyone with the link can otherwise fill the disk, so set limits for links that many people know.
+- Uploads through upload links always leave at least 1 GB of the disk free. Without a size and number limit, anyone with the link can otherwise fill the disk, so set limits for links that many people know. If the disk does not report its free space, upload links only work with both limits.
 - Shortcuts and similar files that Windows evaluates as soon as you open their folder (such as `.lnk`, `.url`, `desktop.ini`) are stored and downloaded with the ending `.blocked` if they come through an upload link.
 - A download that started before the link expired may still finish. If you delete the link or change its password, a running ZIP download stops at the next file.
 - Link passwords are only stored as a hash (PBKDF2). Links contain 128 bits of randomness and cannot be guessed.

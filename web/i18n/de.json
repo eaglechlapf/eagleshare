@@ -128,6 +128,7 @@
   "The request was invalid.": "Die Anfrage war ungültig.",
   "The server cannot be reached.": "Der Server ist nicht erreichbar.",
   "The server could not access its storage. See the container log for details.": "Der Server konnte nicht auf den Speicher zugreifen. Details stehen im Container-Log.",
+  "The server does not know how much space is left. This link needs limits for the size and number of files.": "Der Server weiß nicht, wie viel Platz noch frei ist. Dieser Link braucht Grenzen für Größe und Anzahl der Dateien.",
   "The server has run out of disk space.": "Auf dem Server ist kein Speicherplatz mehr frei.",
   "The server is busy right now. Please try again in a moment.": "Der Server ist gerade ausgelastet. Bitte gleich noch einmal probieren.",
   "The server reported an error.": "Der Server hat einen Fehler gemeldet.",

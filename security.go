@@ -31,6 +31,7 @@ const (
 	maxConnections   = 1000
 	maxPerClient     = 100
 	maxLimiterKeys   = 10_000
+	maxHeaderLines   = 100
 )
 
 // randomID returns 128 bits of randomness as 26 URL-safe characters.
@@ -326,9 +327,48 @@ func connectionKey(remote string) string {
 	return addressKey(ip)
 }
 
+// limitedConn also limits the header lines of each request. The size limit of
+// the server is not enough: it allows thousands of tiny lines, and each of them
+// takes many times its size in memory.
 type limitedConn struct {
 	net.Conn
 	release func()
+
+	lines     int  // of the current request so far
+	started   bool // the first line has begun
+	lineBegun bool // the current line is not empty so far
+	inBody    bool // the header is complete
+}
+
+var errManyHeaders = errors.New("too many header lines")
+
+func (c *limitedConn) Read(p []byte) (int, error) {
+	n, err := c.Conn.Read(p)
+	for _, b := range p[:n] {
+		if c.inBody {
+			break
+		}
+		switch b {
+		case '\r':
+		case '\n':
+			c.inBody = c.started && !c.lineBegun
+			c.lineBegun = false
+			c.lines++
+		default:
+			c.started, c.lineBegun = true, true
+		}
+	}
+	if c.lines > maxHeaderLines {
+		return 0, errManyHeaders
+	}
+	return n, err
+}
+
+// expectNextRequest makes a connection count again once a request is done.
+func expectNextRequest(c net.Conn, state http.ConnState) {
+	if l, ok := c.(*limitedConn); ok && state == http.StateIdle {
+		l.lines, l.started, l.lineBegun, l.inBody = 0, false, false, false
+	}
 }
 
 func (c *limitedConn) Close() error {

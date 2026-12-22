@@ -295,8 +295,14 @@ func (a *app) admitVisitor(w http.ResponseWriter, linkID string, size int64) boo
 		writeError(w, http.StatusTooManyRequests, "Too many unfinished uploads.")
 		return false
 	}
+	free, known := a.freeSpace()
+	if !known && (a.sizeLimit(l) == 0 || l.MaxFiles == 0) {
+		log.Printf("Upload through link %q refused: the disk does not report its free space, so the link needs a size limit and a number of files", l.Title)
+		writeError(w, http.StatusInsufficientStorage, "The server does not know how much space is left. This link needs limits for the size and number of files.")
+		return false
+	}
 	// expected < 0: absurd sizes that add up to an overflow
-	if free, ok := a.freeSpace(); ok && (expected < 0 || expected > free-minFreeSpace) {
+	if known && (expected < 0 || expected > free-minFreeSpace) {
 		log.Printf("Upload through a link refused: not enough free disk space for %d bytes", size)
 		writeError(w, http.StatusInsufficientStorage, "The server has run out of disk space.")
 		return false

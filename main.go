@@ -70,6 +70,7 @@ func serve() error {
 		WriteTimeout:   time.Minute,
 		IdleTimeout:    30 * time.Second,
 		MaxHeaderBytes: 32 << 10,
+		ConnState:      expectNextRequest,
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
