@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -452,47 +453,61 @@ func (a *app) handleFilePublish(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (a *app) handleFileDelete(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	err := a.store.update(func(s *state) error {
-		f, ok := s.file(id)
-		if !ok {
-			return errNotFound
+// handleFilesDelete deletes one or more files. Those that no longer exist need
+// nothing more, so a repeated request succeeds as well.
+func (a *app) handleFilesDelete(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		FileIDs []string `json:"fileIds"`
+	}
+	if !readJSON(w, r, listBody, &in) {
+		return
+	}
+	// The disk may be slow, so visitors must not have to wait for it. But two
+	// deletions at once could hit a new file that has taken over a name.
+	a.deleting.Lock()
+	defer a.deleting.Unlock()
+	wanted := map[string]bool{}
+	for _, id := range in.FileIDs {
+		wanted[id] = true
+	}
+	gone := map[string]bool{}
+	failed := 0
+	var problem error
+	for _, f := range a.store.snapshot().Files {
+		if !wanted[f.ID] {
+			continue
 		}
 		if err := os.Remove(a.diskPath(f)); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
+			log.Printf("Could not delete %q: %v", f.DiskName, err)
+			failed++
+			problem = err
+			continue
 		}
-		files := s.Files[:0]
-		for _, other := range s.Files {
-			if other.ID != id {
-				files = append(files, other)
-			}
+		gone[f.ID] = true
+	}
+	if len(gone) > 0 {
+		if err := a.store.update(func(s *state) error {
+			s.removeFiles(gone)
+			return nil
+		}); err != nil {
+			writeDiskError(w, err)
+			return
 		}
-		s.Files = files
-		shares := s.Shares[:0]
-		for _, sh := range s.Shares {
-			ids := sh.FileIDs[:0]
-			for _, fid := range sh.FileIDs {
-				if fid != id {
-					ids = append(ids, fid)
-				}
-			}
-			if sh.FileIDs = ids; len(ids) > 0 {
-				shares = append(shares, sh)
-			}
-		}
-		s.Shares = shares
-		return nil
-	})
-	if errors.Is(err, errNotFound) {
-		writeError(w, http.StatusNotFound, "This file no longer exists.")
+	} else if problem != nil {
+		writeDiskError(w, problem)
 		return
 	}
-	if err != nil {
-		writeDiskError(w, err)
-		return
+	writeJSON(w, http.StatusOK, map[string]int{"failed": failed})
+}
+
+// removeFiles also takes the files out of the links, and removes links that
+// have none left.
+func (s *state) removeFiles(ids map[string]bool) {
+	s.Files = slices.DeleteFunc(s.Files, func(f file) bool { return ids[f.ID] })
+	for i := range s.Shares {
+		s.Shares[i].FileIDs = slices.DeleteFunc(s.Shares[i].FileIDs, func(id string) bool { return ids[id] })
 	}
-	w.WriteHeader(http.StatusNoContent)
+	s.Shares = slices.DeleteFunc(s.Shares, func(sh share) bool { return len(sh.FileIDs) == 0 })
 }
 
 func writeDiskError(w http.ResponseWriter, err error) {

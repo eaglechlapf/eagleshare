@@ -64,6 +64,10 @@ async function load(ready) {
   if (number < shown) return; // a later request was faster
   shown = number;
   data = state;
+  show();
+}
+
+function show() {
   const order = () => [...document.querySelectorAll('main [data-id]')].map((row) => row.dataset.id).join();
   const before = order();
   keepFocus(render);
@@ -203,7 +207,8 @@ function fileRow(file) {
     if (box.checked) selected.add(file.id); else selected.delete(file.id);
     renderSelection();
   });
-  const meta = [
+  const busy = deleting.has(file.id);
+  const meta = busy ? t('Deleting …') : [
     ...(file.missing ? [t('Missing from the upload folder')] : [formatSize(file.size), formatDate(file.createdAt), file.public && t('public')]),
     file.linkId && (file.linkTitle ? t('received via “{title}”', { title: file.linkTitle }) : t('received via upload link')),
     file.diskName !== file.name && t('stored as {name}', { name: file.diskName }),
@@ -218,15 +223,47 @@ function fileRow(file) {
   const label = el('label', { className: 'main', htmlFor: box.id },
     el('span', { className: 'name', textContent: file.name }),
     el('span', { className: 'meta', textContent: meta }));
-  const remove = button(t('Delete'), async () => {
-    const links = data.shares.filter((s) => s.fileIds.includes(file.id)).length;
-    const text = [t('“{name}” will be permanently deleted from the server.', { name: file.name })];
-    if (links) text.push(count(links, 'It is part of {n} link and will no longer be available there.', 'It is part of {n} links and will no longer be available there.'));
-    if (await confirmAction(t('Delete file?'), text.join(' '), t('Delete file'))) await run(() => api('DELETE', `/api/files/${file.id}`));
-  }, t('Delete {name}', { name: file.name }));
+  const remove = button(t('Delete'), () => deleteFiles([file.id]), t('Delete {name}', { name: file.name }));
   const download = el('a', { className: 'button quiet', href: downloadUrl(file.id), download: '', textContent: t('Download') });
   download.setAttribute('aria-label', t('Download {name}', { name: file.name }));
-  return row(file.id, file.missing, box, label, el('div', { className: 'buttons' }, ...(file.missing ? [] : [download, publish]), remove));
+  const li = row(file.id, file.missing || busy, box, label, el('div', { className: 'buttons' }, ...(file.missing ? [] : [download, publish]), remove));
+  li.inert = busy;
+  return li;
+}
+
+const deleting = new Set(); // files the server is deleting right now
+
+async function deleteFiles(ids) {
+  const files = data.files.filter((f) => ids.includes(f.id));
+  if (!files.length) return;
+  const links = data.shares.filter((s) => s.fileIds.some((id) => ids.includes(id))).length;
+  // The selection may contain files that a search or a closed folder hides.
+  const names = files.slice(0, 8).map((f) => f.name).join('\n');
+  const text = files.length === 1
+    ? [t('“{name}” will be permanently deleted from the server.', { name: files[0].name })]
+    : [t('These files will be permanently deleted from the server:'), files.length > 8 ? t('{names} and {n} more', { names, n: files.length - 8 }) : names];
+  if (links && files.length === 1) text.push(count(links, 'It is part of {n} link and will no longer be available there.', 'It is part of {n} links and will no longer be available there.'));
+  else if (links) text.push(count(links, '{n} link contains some of these files and will no longer offer them.', '{n} links contain some of these files and will no longer offer them.'));
+  const title = files.length === 1 ? t('Delete file?') : t('Delete {n} files?', { n: files.length });
+  if (!await confirmAction(title, text.join(files.length === 1 ? ' ' : '\n\n'), files.length === 1 ? t('Delete file') : t('Delete files'))) return;
+
+  await run(async () => {
+    ids = files.map((f) => f.id);
+    for (const id of ids) deleting.add(id);
+    unselect(ids);
+    show();
+    try {
+      const { failed } = await api('POST', '/api/files/delete', { fileIds: ids });
+      if (failed) throw new Error(count(failed, '{n} file could not be deleted. See the container log for details.', '{n} files could not be deleted. See the container log for details.'));
+      // They disappear at once, however long the next answer takes. Answers
+      // from before the deletion must not bring them back.
+      shown = ++requested;
+      data.files = data.files.filter((f) => !ids.includes(f.id));
+    } finally {
+      for (const id of ids) deleting.delete(id);
+      show();
+    }
+  });
 }
 
 function shareRow(share) {
@@ -270,14 +307,22 @@ function linkRow(name, meta, path, expired, warning, apiPath, edit) {
     el('div', { className: 'main' }, el('span', { className: 'name', textContent: name }), el('span', { className: 'meta', textContent: meta })), buttons);
 }
 
+// Shows the current state after a failure as well: the server may have done
+// what it was asked to, and only the answer got lost.
 async function run(action) {
+  let problem = null;
+  showProblem(null);
   try {
-    showProblem(null);
     await action();
+  } catch (err) {
+    problem = err;
+  }
+  try {
     await refresh();
   } catch (err) {
-    showProblem(err);
+    problem ??= err;
   }
+  showProblem(problem);
 }
 
 // --- Uploads ---------------------------------------------------------------
@@ -436,6 +481,7 @@ $('selection-download').addEventListener('click', async () => {
     showProblem(err);
   }
 });
+$('selection-delete').addEventListener('click', () => deleteFiles([...selected]));
 $('selection-clear').addEventListener('click', () => { selected.clear(); render(); });
 $('selection-share').addEventListener('click', () => {
   chosen = [...selected];

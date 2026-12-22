@@ -110,7 +110,7 @@ func TestUploadLinkLimits(t *testing.T) {
 	c.send(link, "c", "c")
 	c.startSending(403, link, "d", 1)
 	// Deleting what arrived does not make room for more.
-	c.api(204, "DELETE", "/api/files/"+c.state().Files[0].ID, nil, nil)
+	c.api(200, "POST", "/api/files/delete", map[string]any{"fileIds": []string{c.state().Files[0].ID}}, nil)
 	c.startSending(403, link, "d", 1)
 
 	a.cfg.MaxFileSize = 5 // the server's limit always applies

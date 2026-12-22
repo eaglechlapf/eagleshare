@@ -111,7 +111,7 @@ func TestAdminNeedsLoginAndHeader(t *testing.T) {
 	_, c := newTestApp(t)
 	for _, req := range [][2]string{
 		{"GET", "/api/state"}, {"GET", "/api/changes"}, {"GET", "/api/files/x/download"}, {"POST", "/api/zips"}, {"GET", "/api/zips/x"}, {"POST", "/api/uploads"}, {"PUT", "/api/uploads/x"}, {"GET", "/api/uploads/x"}, {"DELETE", "/api/uploads/x"},
-		{"POST", "/api/uploads/x/complete"}, {"POST", "/api/files/move"}, {"POST", "/api/folders"}, {"PUT", "/api/folders/x"}, {"DELETE", "/api/folders/x"}, {"PUT", "/api/files/x"}, {"DELETE", "/api/files/x"}, {"POST", "/api/shares"}, {"DELETE", "/api/shares/x"}, {"POST", "/api/upload-links"}, {"DELETE", "/api/upload-links/x"}, {"PUT", "/api/shares/x"}, {"PUT", "/api/upload-links/x"}, {"POST", "/api/logout"},
+		{"POST", "/api/uploads/x/complete"}, {"POST", "/api/files/move"}, {"POST", "/api/folders"}, {"PUT", "/api/folders/x"}, {"DELETE", "/api/folders/x"}, {"PUT", "/api/files/x"}, {"POST", "/api/files/delete"}, {"POST", "/api/shares"}, {"DELETE", "/api/shares/x"}, {"POST", "/api/upload-links"}, {"DELETE", "/api/upload-links/x"}, {"PUT", "/api/shares/x"}, {"PUT", "/api/upload-links/x"}, {"POST", "/api/logout"},
 	} {
 		c.api(401, req[0], req[1], nil, nil)
 	}
@@ -370,7 +370,7 @@ func TestUploadShareDownload(t *testing.T) {
 		t.Errorf("downloads %d, want 2", got.Downloads)
 	}
 
-	c.api(204, "DELETE", "/api/files/"+f1.ID, nil, nil)
+	c.api(200, "POST", "/api/files/delete", map[string]any{"fileIds": []string{f1.ID}}, nil)
 	if status, _, _ := guest.do("GET", "/s/"+sh.ID+"/file/"+f1.ID, nil); status != 404 {
 		t.Errorf("deleted file: %d", status)
 	}

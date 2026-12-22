@@ -46,6 +46,8 @@ type app struct {
 	loginTotal *limiter
 	shareLimit *limiter
 
+	deleting sync.Mutex // held while files are deleted
+
 	uploadsMu sync.Mutex
 	uploads   map[string]*upload
 
@@ -188,11 +190,11 @@ func (a *app) handler() http.Handler {
 	admin("POST /api/uploads/{id}/complete", a.handleUploadComplete)
 	admin("DELETE /api/uploads/{id}", a.handleUploadCancel)
 	admin("POST /api/files/move", a.handleFilesMove)
+	admin("POST /api/files/delete", a.handleFilesDelete)
 	admin("POST /api/folders", a.handleFolderCreate)
 	admin("PUT /api/folders/{id}", a.handleFolderRename)
 	admin("DELETE /api/folders/{id}", a.handleFolderDelete)
 	admin("PUT /api/files/{id}", a.handleFilePublish)
-	admin("DELETE /api/files/{id}", a.handleFileDelete)
 	admin("POST /api/shares", a.handleShareCreate)
 	admin("PUT /api/shares/{id}", a.handleShareUpdate)
 	admin("DELETE /api/shares/{id}", a.handleShareDelete)
