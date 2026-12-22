@@ -56,7 +56,7 @@ Darauf kommt es an:
 - `UPLOAD_PATH` muss ein vollständiger Pfad auf dem Docker-Host sein, zum Beispiel `/srv/eagleshare`. Ein Pfad wie `./uploads` würde im Portainer-Container gesucht.
 - Unter Windows mit Docker Desktop probierst du zuerst `D:\Freigaben`. Meldet Portainer einen ungültigen Pfad, nimm `/run/desktop/mnt/host/d/Freigaben`.
 - Ein `$` im Passwort musst du als `$$` schreiben, sonst kommt es verändert an.
-- Der Container `eagleshare-init-1` steht danach auf „exited - code 0“. Das ist richtig so, er wird nur beim Start gebraucht.
+- Der Container `eagleshare-init-1` steht danach auf „exited - code 0“. Das ist richtig so, er wird nur beim Start gebraucht. Sein Log endet mit „Setup successful“.
 
 Für ein Update öffnest du den Stack und wählst **Pull and redeploy**. Deine Dateien und Links bleiben erhalten.
 

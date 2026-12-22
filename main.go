@@ -28,7 +28,9 @@ func main() {
 	case "serve":
 		err = serve()
 	case "init":
-		err = initVolumes()
+		if err = initVolumes(); err == nil {
+			log.Print("Setup successful. This container is done and stays stopped, EagleShare starts now.")
+		}
 	case "healthcheck":
 		err = healthcheck()
 	default:
@@ -140,12 +142,15 @@ func initVolumes() error {
 	}
 	owner, ok := info.Sys().(*syscall.Stat_t)
 	if len(entries) > 0 || !ok || owner.Uid != 0 {
+		log.Print("Upload folder is already in use, left unchanged")
 		return nil
 	}
 	if err := os.Lchown(uploads, uid, gid); err != nil {
 		// Network drives and Windows folders may not support owners at all.
 		log.Printf("Owner of the upload folder not changed: %v", err)
+		return nil
 	}
+	log.Printf("New upload folder handed over to user %d:%d", uid, gid)
 	return nil
 }
 
