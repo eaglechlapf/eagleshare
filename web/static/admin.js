@@ -186,7 +186,7 @@ function folderGroup(folder, files, searching) {
     }, t('Delete folder {name}', { name: folder.name })));
   group.append(
     el('summary', {}, el('span', { className: 'name', textContent: folder.name }), el('span', { className: 'meta', textContent: count(files.length, '{n} file', '{n} files') })),
-    el('ul', { className: 'rows' }, ...files.map(fileRow)), actions);
+    actions, el('ul', { className: 'rows' }, ...files.map(fileRow)));
   return group;
 }
 

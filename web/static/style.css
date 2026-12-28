@@ -165,9 +165,8 @@ a.file:hover svg { color: var(--ink); }
 .folder[open] summary::before { transform: rotate(45deg); }
 .folder summary .name { font-weight: 650; overflow-wrap: anywhere; min-width: 0; }
 .folder summary .meta { white-space: nowrap; }
-.folder > .rows, .folder > .buttons { margin-left: 1.625rem; }
-.folder > .buttons { justify-content: flex-start; padding: .25rem 0 .75rem; }
-.folder > .buttons .quiet:first-child { margin-left: -.75rem; }
+.folder > .rows { margin-left: 1.625rem; }
+.folder > .buttons { justify-content: flex-start; margin-left: .875rem; padding-bottom: .5rem; }
 .stack .check { display: flex; align-items: flex-start; gap: .75rem; }
 .check input { width: 1.25rem; height: 1.25rem; margin: .125rem 0 0; accent-color: var(--accent); flex: none; }
 .check small { display: block; margin: 0 !important; }
@@ -207,7 +206,9 @@ dialog h2 + .lead { margin-top: -.75rem; }
   .admin .rows > li > .buttons { margin-left: -.5rem; }
   .admin .rows > li > .buttons .quiet { padding: 0 .5rem; }
   .selection #selection-clear { display: none; }
-  .folder > .rows, .folder > .buttons { margin-left: 0; }
+  .folder > .rows { margin-left: 0; }
+  .folder > .buttons { gap: 0; margin-left: -.5rem; }
+  .folder > .buttons .quiet { padding: 0 .5rem; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 @media (max-width: 24rem) {
