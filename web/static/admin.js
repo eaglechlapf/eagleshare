@@ -63,6 +63,9 @@ async function load(ready) {
   await ready?.();
   if (number < shown) return; // a later request was faster
   shown = number;
+  // A folder opens for files that have just arrived through an upload link.
+  const old = new Set(data.files.map((f) => f.id));
+  if (data.version !== undefined) for (const f of state.files) if (f.linkId && f.folderId && !old.has(f.id)) openFolders.add(f.folderId);
   data = state;
   show();
 }
@@ -157,7 +160,7 @@ function fileFilter(query) {
 function renderFiles() {
   const searching = searchWords($('filter').value).length > 0;
   const known = new Set(data.folders.map((f) => f.id));
-  const matches = data.files.filter(fileFilter($('filter').value));
+  const matches = listed();
   const folders = data.folders.toSorted(byName)
     .map((folder) => ({ folder, files: matches.filter((f) => f.folderId === folder.id) }))
     .filter(({ files }) => files.length || !searching);
@@ -174,6 +177,7 @@ function folderGroup(folder, files, searching) {
   // While searching every match is unfolded, which is not the admin's choice.
   if (!searching) group.addEventListener('toggle', () => { if (group.open) openFolders.add(folder.id); else openFolders.delete(folder.id); });
   const actions = el('div', { className: 'buttons' },
+    selects(button(''), t('Select all'), () => files, folder.name),
     button(t('Rename folder'), () => askFolderName(t('Rename folder'), folder.name, (name) => api('PUT', `/api/folders/${folder.id}`, { name })), t('Rename folder {name}', { name: folder.name })),
     button(t('Delete folder'), async () => {
       if (await confirmAction(t('Delete folder?'), t('The folder “{name}” will be removed. Its files are kept and will no longer be in a folder.', { name: folder.name }), t('Delete folder'))) {
@@ -188,7 +192,32 @@ function folderGroup(folder, files, searching) {
 
 const unselect = (ids) => ids.forEach((id) => selected.delete(id));
 
+// The files that the list shows with the current search, also in closed folders.
+const listed = () => data.files.filter(fileFilter($('filter').value));
+
+const selectable = (files) => files.filter((f) => !f.missing && !deleting.has(f.id)).map((f) => f.id);
+
+// Turns a button into one that selects a group of files, or none of them if all
+// are selected already.
+function selects(b, label, files, name) {
+  b.classList.add('selects');
+  b.addEventListener('click', () => {
+    const ids = selectable(files());
+    if (ids.every((id) => selected.has(id))) unselect(ids);
+    else for (const id of ids) selected.add(id);
+    render();
+  });
+  b.update = () => {
+    const ids = selectable(files());
+    b.hidden = ids.length === 0;
+    b.textContent = ids.every((id) => selected.has(id)) ? t('Select none') : label;
+    if (name) b.setAttribute('aria-label', `${b.textContent}: ${name}`);
+  };
+  return b;
+}
+
 function renderSelection() {
+  for (const b of document.querySelectorAll('.selects')) b.update();
   $('selection').hidden = selected.size === 0;
   $('selection-text').textContent = count(selected.size, '{n} file selected', '{n} files selected');
 }
@@ -289,18 +318,19 @@ function uploadLinkRow(link) {
     expiryText(link),
     link.hasPassword && t('with password'),
   ].filter(Boolean).join(' · ');
-  return linkRow(name, meta, `/u/${link.id}`, link.expired, t('Nobody can send files through “{name}” any more. The files that have arrived are kept.', { name }), `/api/upload-links/${link.id}`, () => openLinkForm(receiveForm, link));
+  return linkRow(name, meta, `/u/${link.id}`, link.expired, t('Nobody can send files through “{name}” any more. The files that have arrived are kept.', { name }), `/api/upload-links/${link.id}`, () => openLinkForm(receiveForm, link),
+    selects(button(''), t('Select files'), () => data.files.filter((f) => f.linkId === link.id), name));
 }
 
 const expiryText = (link) => (link.expired ? t('expired') : link.expiresAt ? t('until {date}', { date: formatDate(link.expiresAt) }) : t('never expires'));
 
-function linkRow(name, meta, path, expired, warning, apiPath, edit) {
+function linkRow(name, meta, path, expired, warning, apiPath, edit, ...more) {
   const buttons = el('div', { className: 'buttons' });
   if (!expired) {
     const copyButton = button(t('Copy'), () => copyWithFeedback(copyButton, linkUrl(path)), t('Copy the link to {name}', { name }));
     buttons.append(copyButton, button(t('Open'), () => window.open(path, '_blank', 'noopener'), t('Open the link to {name}', { name })));
   }
-  buttons.append(button(t('Edit'), edit, t('Edit the link to {name}', { name })), button(t('Delete'), async () => {
+  buttons.append(...more, button(t('Edit'), edit, t('Edit the link to {name}', { name })), button(t('Delete'), async () => {
     if (await confirmAction(t('Delete link?'), warning, t('Delete link'))) await run(() => api('DELETE', apiPath));
   }, t('Delete the link to {name}', { name })));
   return row(path, expired,
@@ -481,6 +511,7 @@ $('selection-download').addEventListener('click', async () => {
     showProblem(err);
   }
 });
+selects($('select-all'), t('Select all'), listed);
 $('selection-delete').addEventListener('click', () => deleteFiles([...selected]));
 $('selection-clear').addEventListener('click', () => { selected.clear(); render(); });
 $('selection-share').addEventListener('click', () => {
@@ -528,7 +559,7 @@ document.addEventListener('visibilitychange', () => {
 
 // --- Folders ---------------------------------------------------------------
 
-$('filter').addEventListener('input', renderFiles);
+$('filter').addEventListener('input', () => { renderFiles(); renderSelection(); });
 
 const nameForm = $('name-form');
 let saveFolderName;

@@ -31,6 +31,7 @@ type uploadLink struct {
 	MaxFiles     int        `json:"maxFiles,omitempty"`    // 0 means maxFilesPerLink
 	Received     int        `json:"received"`              // stays when the admin deletes files
 	CreatedAt    time.Time  `json:"createdAt"`
+	FolderID     string     `json:"folderId,omitempty"` // where its files go, set by the first one
 }
 
 func (l uploadLink) expired(now time.Time) bool {
@@ -143,6 +144,9 @@ func (a *app) handleUploadLinkUpdate(w http.ResponseWriter, r *http.Request) {
 			l := &s.UploadLinks[i]
 			if l.ID != id {
 				continue
+			}
+			if in.Title != l.Title {
+				l.FolderID = "" // the next file goes to the folder with the new title
 			}
 			l.Title, l.ExpiresAt = in.Title, in.ExpiresAt
 			l.MaxFileSize, l.MaxFiles = in.MaxFileSize, in.MaxFiles
@@ -324,6 +328,10 @@ func (s *state) receive(linkID string, f *file) error {
 		}
 		l.Received++
 		f.LinkID, f.LinkTitle = l.ID, l.Title
+		if _, ok := s.folder(l.FolderID); !ok {
+			l.FolderID = s.folderNamed(l.Title)
+		}
+		f.FolderID = l.FolderID
 		return nil
 	}
 	return errNotFound
