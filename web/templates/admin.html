@@ -10,7 +10,7 @@
   <ul class="rows" id="uploads" aria-label="{{t "Uploads in progress"}}"></ul>
 
   <section aria-labelledby="files-title">
-    <div class="heading"><h2 id="files-title">{{t "Files"}}</h2><button type="button" class="quiet" id="folder-new">{{t "New folder"}}</button></div>
+    <div class="heading"><h2 id="files-title">{{t "Files"}}</h2><div class="buttons"><button type="button" class="quiet" id="select-all" hidden></button><button type="button" class="quiet" id="folder-new">{{t "New folder"}}</button></div></div>
     <input type="search" id="filter" placeholder="{{t "Search files"}}" aria-label="{{t "Search files"}}" autocomplete="off" hidden>
     <div id="folders"></div>
     <ul class="rows" id="files"></ul>
@@ -59,7 +59,7 @@
   <form id="receive-form" class="stack">
     <h2 id="receive-heading">{{t "New upload link"}}</h2>
     <p class="lead">{{t "Anyone with this link can send you files. Only you see what arrives."}}</p>
-    {{template "link-fields" (t "optional, shown to visitors")}}
+    {{template "link-fields" (t "optional, shown to visitors, also names the folder")}}
     <div class="pair">
       <label>{{t "Size per file"}} <small>{{t "optional"}}</small>
         <span class="joined"><input name="size" type="number" min="0.001" step="any" inputmode="decimal"><select name="unit" aria-label="{{t "Unit"}}"><option value="1000000">MB</option><option value="1000000000">GB</option></select></span>

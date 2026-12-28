@@ -39,6 +39,25 @@ func (s *state) addFolder(name string) (folder, error) {
 	return f, nil
 }
 
+// folderNamed returns the ID of the folder with the name of an upload link, and
+// creates it if necessary. Without a name there is no folder.
+func (s *state) folderNamed(title string) string {
+	if runes := []rune(title); len(runes) > maxFolderName {
+		title = string(runes[:maxFolderName])
+	}
+	name, ok := cleanFolderName(title)
+	if !ok {
+		return ""
+	}
+	for _, f := range s.Folders {
+		if searchKey(f.Name) == searchKey(name) {
+			return f.ID
+		}
+	}
+	f, _ := s.addFolder(name) // fails only if the name is taken
+	return f.ID
+}
+
 func (s *state) folderNameTaken(name, exceptID string) bool {
 	for _, f := range s.Folders {
 		if f.ID != exceptID && searchKey(f.Name) == searchKey(name) {

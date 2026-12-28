@@ -94,6 +94,67 @@ func TestUploadLink(t *testing.T) {
 	}
 }
 
+func TestTitledLinksHaveAFolder(t *testing.T) {
+	a, c := newTestApp(t)
+	c.login()
+	folderOf := func(name string) string {
+		t.Helper()
+		s := a.store.snapshot()
+		for _, f := range s.Files {
+			if f.Name == name {
+				folder, _ := s.folder(f.FolderID)
+				return folder.Name
+			}
+		}
+		t.Fatalf("%s has not arrived", name)
+		return ""
+	}
+	expect := func(name, folder string, folders int) {
+		t.Helper()
+		if got := folderOf(name); got != folder {
+			t.Errorf("%s is in %q, want %q", name, got, folder)
+		}
+		if n := len(a.store.snapshot().Folders); n != folders {
+			t.Errorf("%d folders, want %d", n, folders)
+		}
+	}
+	link := c.uploadLink(map[string]any{"title": "Holiday photos"})
+	if len(a.store.snapshot().Folders) != 0 {
+		t.Error("a folder without files")
+	}
+	c.send(link, "1.txt", "x")
+	c.send(link, "2.txt", "x")
+	expect("1.txt", "Holiday photos", 1)
+	expect("2.txt", "Holiday photos", 1)
+	c.send(c.uploadLink(nil), "3.txt", "x")
+	expect("3.txt", "", 1)
+	c.send(c.uploadLink(map[string]any{"title": "HOLIDAY photos"}), "4.txt", "x")
+	expect("4.txt", "Holiday photos", 1)
+
+	// The files follow a renamed folder, and a deleted one comes back.
+	id := a.store.snapshot().Folders[0].ID
+	c.api(204, "PUT", "/api/folders/"+id, map[string]any{"name": "Summer"}, nil)
+	c.send(link, "5.txt", "x")
+	expect("5.txt", "Summer", 1)
+	c.api(204, "DELETE", "/api/folders/"+id, nil, nil)
+	c.send(link, "6.txt", "x")
+	expect("1.txt", "", 1)
+	expect("6.txt", "Holiday photos", 1)
+
+	// A new title means a new folder, a removed one none.
+	change := func(title string) {
+		t.Helper()
+		c.api(204, "PUT", "/api"+strings.Replace(link, "/u/", "/upload-links/", 1), map[string]any{"title": title, "expiresAt": nil, "maxFileSize": 0, "maxFiles": 0}, nil)
+	}
+	long := strings.Repeat("ä", maxFolderName)
+	change(long + "bc")
+	c.send(link, "7.txt", "x")
+	expect("7.txt", long, 2)
+	change("")
+	c.send(link, "8.txt", "x")
+	expect("8.txt", "", 2)
+}
+
 func TestUploadLinkLimits(t *testing.T) {
 	a, c := newTestApp(t)
 	c.login()
